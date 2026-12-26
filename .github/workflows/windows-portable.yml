@@ -1,0 +1,135 @@
+name: Build Windows Portable ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-portable:
+    name: Build Windows x64 portable bundle
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel qtserialport'
+
+      - name: Setup MSVC 2022 x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download & Prepare libmpv SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "deps/mpv" | Out-Null
+          $headers = @{ "User-Agent" = "LibreConnect-Build" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-\d+.*\.7z$" -and $_.name -notmatch "v3" } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 release asset" }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "deps/mpv-dev.7z"
+          7z x "deps/mpv-dev.7z" -o"deps/mpv" -y | Out-Null
+          New-Item -ItemType Directory -Force -Path "deps/mpv/lib" | Out-Null
+          $defFile = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "*.def" | Select-Object -First 1
+          $dllA = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv.dll.a" | Select-Object -First 1
+          if ($defFile) {
+            lib.exe /def:"$($defFile.FullName)" /out:"deps/mpv/lib/mpv.lib" /machine:x64
+          } elseif ($dllA) {
+            Copy-Item $dllA.FullName "deps/mpv/lib/mpv.lib" -Force
+          } else {
+            throw "Neither .def nor libmpv.dll.a found inside mpv-dev archive"
+          }
+
+      - name: Download FFmpeg Essentials
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "deps/ffmpeg" | Out-Null
+          $urls = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $downloaded = $false
+          foreach ($url in $urls) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                Write-Host "Downloading FFmpeg (attempt $attempt): $url"
+                Invoke-WebRequest -Uri $url -OutFile "deps/ffmpeg.zip" -MaximumRetryCount 2 -RetryIntervalSec 3
+                if ((Get-Item "deps/ffmpeg.zip").Length -gt 10MB) {
+                  $downloaded = $true
+                  break
+                }
+              } catch {
+                Write-Warning "Download attempt $attempt failed for ${url}: $_"
+                Start-Sleep -Seconds (3 * $attempt)
+              }
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw "Failed to download FFmpeg archive from all mirrors" }
+          7z x "deps/ffmpeg.zip" -o"deps/ffmpeg" -y | Out-Null
+          $ffmpegExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpegExe) { throw "ffmpeg.exe not found in archive" }
+          Copy-Item $ffmpegExe.FullName "deps/ffmpeg.exe" -Force
+          $ffprobeExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffprobeExe) { throw "ffprobe.exe not found in archive" }
+          Copy-Item $ffprobeExe.FullName "deps/ffprobe.exe" -Force
+
+      - name: Configure & Build Release
+        shell: pwsh
+        run: |
+          $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE" }
+          cmake --build build --parallel
+          if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
+
+      - name: Stage and Package Portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "dist/win64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/libreconnect.exe" "$stage/libreconnect.exe" -Force
+
+          windeployqt.exe --release --qmldir qml --no-translations --compiler-runtime "$stage/libreconnect.exe"
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
+
+          $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $mpvDll) { throw "libmpv-2.dll not found" }
+          Copy-Item $mpvDll.FullName "$stage/libmpv-2.dll" -Force
+          Copy-Item "deps/ffmpeg.exe" "$stage/ffmpeg.exe" -Force
+          Copy-Item "deps/ffprobe.exe" "$stage/ffprobe.exe" -Force
+          Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
+
+          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
+            if (-not (Test-Path "$stage/$req")) {
+              throw "Missing required bundled binary: $req"
+            }
+          }
+
+          $archive = "dist/LibreConnect-win64-portable.zip"
+          7z a -tzip $archive ".\dist\win64\*" -mx=9
+          if ($LASTEXITCODE -ne 0) { throw "Portable ZIP creation failed with exit code $LASTEXITCODE" }
+          7z t $archive
+          if ($LASTEXITCODE -ne 0) { throw "Portable ZIP validation failed with exit code $LASTEXITCODE" }
+          Get-Item $archive | Format-Table Name, Length
+
+      - name: Upload portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-zip
+          path: dist/LibreConnect-win64-portable.zip
+          if-no-files-found: error
+          retention-days: 14
