@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/amirreza-a2a/libreconnect/main/inst
 | ----- | ----- | ----- |
 | **ویندوز ۱۰ / ۱۱ (x64)** | `*-win64-setup.exe` | نصاب را اجرا کنید (شامل Qt 6، `libmpv`، `FFmpeg`/`ffprobe`؛ بدون نیاز به دسترسی ادمین) |
 | **ویندوز ۱۰ / ۱۱ (پرتابل)** | `*-win64-portable.zip` | از حالت فشرده خارج کنید و `libreconnect.exe` را اجرا کنید |
-| **لینوکس عمومی (AppImage)** | `*-linux-x86_64.AppImage` | دستور `chmod +x LibreConnect-*.AppImage && ./LibreConnect-*.AppImage` را اجرا کنید |
+| **لینوکس عمومی (AppImage)** | `*-x86_64.AppImage` | دستور `chmod +x LibreConnect-*.AppImage && ./LibreConnect-*.AppImage` را اجرا کنید |
 | **لینوکس پرتابل (بدون FUSE)** | `*-linux-x86_64-portable.tar.gz` | استخراج کنید و `./run-libreconnect.sh` را اجرا کنید |
 | **اوبونتو ۲۴.۰۴ (x64)** | `*-ubuntu24.04-amd64.deb` | دستور `sudo apt install ./LibreConnect-*-ubuntu24.04-amd64.deb` را اجرا کنید |
 | **فدورا ۴۱ (x64)** | `*-fedora41-x86_64.rpm` | دستور `sudo dnf install ./LibreConnect-*-fedora41-x86_64.rpm` *(نیازمند RPM Fusion Free برای `mpv-libs`/`ffmpeg`)* |

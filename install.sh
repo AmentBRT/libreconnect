@@ -356,7 +356,7 @@ case "$METHOD" in
     ;;
 
   appimage)
-    ASSET="LibreConnect-${VERSION}-linux-x86_64.AppImage"
+    ASSET="LibreConnect-${VERSION}-x86_64.AppImage"
     download_file "${BASE_URL}/${ASSET}" "$TMP_DIR/${ASSET}"
     verify_checksum "$TMP_DIR/${ASSET}"
     INSTALL_DIR="$HOME/.local/share/libreconnect"

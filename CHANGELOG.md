@@ -6,6 +6,18 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-27
+
+### Added
+
+- **Native PowerPoint (`producer-hybrid` / `setPptLoaderSo`) slide deck support (#3):** Parse Adobe Connect PowerPoint content catalogs, synthesize `?download=zip` server URLs when `<downloadUrl>` is omitted, track `setPptLoaderSo` slide transitions and slide titles (ignoring `animationState` noise), and render Adobe Presenter HTML5 packages (`data/html/Project.js`) natively in C++ (`QJSEngine` + `QPainter`) with zero LibreOffice dependency. Also supports local `.pptx`/`.ppt` conversion via headless LibreOffice and exported `.pdf` files, with full Persian translations and unit tests.
+
+### Fixed
+
+- **Windows playback crash in `MSVCP140.dll` (`0xc0000005`) on older VC++ Redistributables (#2):** Bundle matching x64 MSVC CRT runtime DLLs (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, `concrt140.dll`) alongside `libreconnect.exe` in both Portable ZIP and Inno Setup packages, verify their presence in CI, and define `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` for MSVC as defense-in-depth.
+- **Missing slide/PDF dialog manual picker:** Fixed a `Loader` teardown race in `MissingPdfDialog.qml` where clicking "Choose PowerPoint or PDF" closed the modal before `FileDialog.open()` could fire.
+- **Player toolbar clipping on narrow windows:** Capped the active content badge width with elision and shortened the load button label so the Dark Board button never clips.
+
 ## [0.9.1] - 2026-12-23
 
 ### Fixed
@@ -104,7 +116,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.2...v0.8.3

@@ -79,7 +79,7 @@ Grab the latest prebuilt package for your platform from the [**Releases**](https
 | ----- | ----- | ----- | 
 | **Windows 10 / 11 (x64)** | `*-win64-setup.exe` | Run installer (self-contained: Qt 6, `libmpv`, `FFmpeg`/`ffprobe`; no Admin required) | 
 | **Windows 10 / 11 (Portable)** | `*-win64-portable.zip` | Extract and run `libreconnect.exe` | 
-| **Linux — Universal (AppImage)** | `*-linux-x86_64.AppImage` | `chmod +x LibreConnect-*.AppImage && ./LibreConnect-*.AppImage` | 
+| **Linux — Universal (AppImage)** | `*-x86_64.AppImage` | `chmod +x LibreConnect-*.AppImage && ./LibreConnect-*.AppImage` | 
 | **Linux — Portable (No FUSE)** | `*-linux-x86_64-portable.tar.gz` | Extract and run `./run-libreconnect.sh` | 
 | **Ubuntu 24.04 (x64)** | `*-ubuntu24.04-amd64.deb` | `sudo apt install ./LibreConnect-*-ubuntu24.04-amd64.deb` | 
 | **Fedora 41 (x64)** | `*-fedora41-x86_64.rpm` | `sudo dnf install ./LibreConnect-*-fedora41-x86_64.rpm` *(requires RPM Fusion Free for `mpv-libs`/`ffmpeg`)* | 

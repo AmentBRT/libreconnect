@@ -21,6 +21,11 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.9.2" date="2026-12-27">
+      <description>
+        <p>Native PowerPoint (producer-hybrid / Adobe Presenter HTML5) slide deck support with one-click university server download and zero-LibreOffice rendering, local .pptx/.ppt and PDF fallback, MissingPdfDialog manual-pick fix, toolbar elision fix, and bundled Windows x64 MSVC CRT DLLs fixing MSVCP140.dll playback crashes on older VC++ Redistributables.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-23">
       <description>
         <p>Hotfix release: automatic FFmpeg video encoder fallback (libx264, libopenh264, mpeg4) for Fedora ffmpeg-free and minimal FFmpeg builds, native FileDialog filter fix removing BiDi control characters and adding All files (*), and millisecond-accurate mainstream.xml A/V timeline synchronization with closed-loop playback drift correction.</p>
