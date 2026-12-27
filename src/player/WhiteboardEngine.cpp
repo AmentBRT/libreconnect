@@ -15,6 +15,13 @@
 #include <QThread>
 #include <QUrl>
 #include <QVariantMap>
+#include <QJSEngine>
+#include <QJSValue>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QProcessEnvironment>
+#include <QTransform>
 #include <QXmlStreamReader>
 
 #ifdef LIBRECONNECT_HAS_QTPDF
@@ -49,6 +56,291 @@ QSize computeBoundedPageSize(const QSizeF &ptSize)
     return QSize(std::max(1, static_cast<int>(std::lround(w))),
                  std::max(1, static_cast<int>(std::lround(h))));
 }
+
+struct PresenterFillOp {
+    int kind = 0; // 1 = solid color, 3 = image
+    QColor color;
+    QString imagePath;
+    QTransform transform;
+    QVector<QPolygonF> polygons;
+    QRectF bounds;
+};
+
+struct PresenterSlidePlan {
+    double width = 960.0;
+    double height = 720.0;
+    QVector<PresenterFillOp> ops;
+};
+
+QColor parsePresenterRgba(const QString &raw)
+{
+    const QStringList parts = raw.split(QLatin1Char(','));
+    if (parts.size() < 3) {
+        return {};
+    }
+    const int r = std::clamp(parts[0].trimmed().toInt(), 0, 255);
+    const int g = std::clamp(parts[1].trimmed().toInt(), 0, 255);
+    const int b = std::clamp(parts[2].trimmed().toInt(), 0, 255);
+    double a = 1.0;
+    if (parts.size() >= 4) {
+        bool ok = false;
+        const double parsedA = parts[3].trimmed().toDouble(&ok);
+        if (ok) {
+            a = std::clamp(parsedA, 0.0, 1.0);
+        }
+    }
+    QColor c(r, g, b);
+    c.setAlphaF(static_cast<float>(a));
+    return c;
+}
+
+void collectPresenterNodeOps(const QJSValue &slideObj,
+                             const QJSValue &nodeObj,
+                             const QHash<int, QString> &imgMap,
+                             QVector<PresenterFillOp> &opsOut,
+                             int depth = 0)
+{
+    if (depth > 8 || !nodeObj.isObject()) {
+        return;
+    }
+
+    QRectF nodeBounds;
+    const QJSValue bw = nodeObj.property(QStringLiteral("bw"));
+    if (bw.isArray() && bw.property(QStringLiteral("length")).toInt() >= 4) {
+        const double x1 = bw.property(0).toNumber();
+        const double y1 = bw.property(1).toNumber();
+        const double x2 = bw.property(2).toNumber();
+        const double y2 = bw.property(3).toNumber();
+        if (x2 > x1 && y2 > y1) {
+            nodeBounds = QRectF(x1, y1, x2 - x1, y2 - y1);
+        }
+    }
+
+    QVector<QPolygonF> nodePolys;
+    const QJSValue bq = nodeObj.property(QStringLiteral("bq"));
+    if (bq.isArray()) {
+        const int bqLen = bq.property(QStringLiteral("length")).toInt();
+        for (int i = 0; i < bqLen; ++i) {
+            const QJSValue bp = bq.property(i).property(QStringLiteral("bp"));
+            if (!bp.isArray()) {
+                continue;
+            }
+            const int bpLen = bp.property(QStringLiteral("length")).toInt();
+            QPolygonF poly;
+            for (int j = 0; j < bpLen; ++j) {
+                const QJSValue cmd = bp.property(j);
+                if (!cmd.isArray()) {
+                    continue;
+                }
+                const int cmdLen = cmd.property(QStringLiteral("length")).toInt();
+                if (cmdLen >= 3) {
+                    const int op = cmd.property(0).toInt();
+                    if (op == 0 || op == 1) {
+                        poly.push_back(QPointF(cmd.property(1).toNumber(), cmd.property(2).toNumber()));
+                    } else if (op == 2 && cmdLen >= 5) {
+                        poly.push_back(QPointF(cmd.property(3).toNumber(), cmd.property(4).toNumber()));
+                    }
+                }
+            }
+            if (poly.size() >= 3) {
+                nodePolys.push_back(std::move(poly));
+            }
+        }
+    }
+
+    const QJSValue bk = nodeObj.property(QStringLiteral("bk"));
+    if (bk.isArray()) {
+        const int bkLen = bk.property(QStringLiteral("length")).toInt();
+        for (int i = 0; i < bkLen; ++i) {
+            const QJSValue fill = bk.property(i);
+            const int bl = fill.property(QStringLiteral("bl")).toInt();
+            if (bl == 3) {
+                const int ca = fill.property(QStringLiteral("ca")).toInt();
+                const auto imgIt = imgMap.constFind(ca);
+                const QJSValue cb = fill.property(QStringLiteral("cb"));
+                if (imgIt != imgMap.cend() && cb.isArray() && cb.property(QStringLiteral("length")).toInt() >= 6) {
+                    PresenterFillOp op;
+                    op.kind = 3;
+                    op.imagePath = imgIt.value();
+                    op.transform = QTransform(cb.property(0).toNumber(),
+                                              cb.property(3).toNumber(),
+                                              cb.property(2).toNumber(),
+                                              cb.property(1).toNumber(),
+                                              cb.property(4).toNumber(),
+                                              cb.property(5).toNumber());
+                    op.bounds = nodeBounds;
+                    opsOut.push_back(std::move(op));
+                }
+            } else if (bl == 1) {
+                const QColor col = parsePresenterRgba(fill.property(QStringLiteral("bf")).toString());
+                if (col.isValid() && col.alpha() > 0) {
+                    PresenterFillOp op;
+                    op.kind = 1;
+                    op.color = col;
+                    op.polygons = nodePolys;
+                    op.bounds = nodeBounds;
+                    opsOut.push_back(std::move(op));
+                }
+            }
+        }
+    }
+
+    const QJSValue ax = nodeObj.property(QStringLiteral("ax"));
+    if (ax.isArray()) {
+        const int axLen = ax.property(QStringLiteral("length")).toInt();
+        for (int i = 0; i < axLen; ++i) {
+            const QString childName = ax.property(i).toString();
+            if (!childName.isEmpty()) {
+                collectPresenterNodeOps(slideObj, slideObj.property(childName), imgMap, opsOut, depth + 1);
+            }
+        }
+    }
+}
+
+void collectPresenterSlideOps(const QJSValue &projectData,
+                              const QString &slideKey,
+                              const QString &resourcesDir,
+                              QVector<PresenterFillOp> &opsOut,
+                              double &widthOut,
+                              double &heightOut,
+                              int depth = 0)
+{
+    if (depth > 3 || slideKey.isEmpty()) {
+        return;
+    }
+    const QJSValue slideObj = projectData.property(slideKey);
+    if (!slideObj.isObject()) {
+        return;
+    }
+
+    // Render master / layout slide underneath first
+    const QString masterKey = slideObj.property(QStringLiteral("dj")).toString();
+    if (!masterKey.isEmpty() && masterKey != slideKey) {
+        collectPresenterSlideOps(projectData, masterKey, resourcesDir, opsOut, widthOut, heightOut, depth + 1);
+    }
+
+    const double de = slideObj.property(QStringLiteral("de")).toNumber();
+    const double df = slideObj.property(QStringLiteral("df")).toNumber();
+    if (de > 100.0 && df > 100.0) {
+        widthOut = de;
+        heightOut = df;
+    }
+
+    QHash<int, QString> imgMap;
+    const QJSValue pxi = slideObj.property(QStringLiteral("pxi_"));
+    if (pxi.isArray()) {
+        const int pxiLen = pxi.property(QStringLiteral("length")).toInt();
+        const QDir resDir(resourcesDir);
+        for (int i = 0; i < pxiLen; ++i) {
+            const QJSValue item = pxi.property(i);
+            const int ca = item.property(QStringLiteral("ca")).toInt();
+            const QString ip = item.property(QStringLiteral("ip_")).toString();
+            if (ca > 0 && !ip.isEmpty()) {
+                imgMap.insert(ca, resDir.filePath(ip));
+            }
+        }
+    }
+
+    const QJSValue bg = slideObj.property(QStringLiteral("bg_"));
+    if (bg.isObject()) {
+        collectPresenterNodeOps(slideObj, bg, imgMap, opsOut);
+    }
+
+    const QJSValue az = slideObj.property(QStringLiteral("az"));
+    if (az.isArray()) {
+        const int azLen = az.property(QStringLiteral("length")).toInt();
+        for (int i = 0; i < azLen; ++i) {
+            const QString elemKey = az.property(i).property(QStringLiteral("ba")).toString();
+            if (!elemKey.isEmpty()) {
+                collectPresenterNodeOps(slideObj, slideObj.property(elemKey), imgMap, opsOut);
+            }
+        }
+    }
+}
+
+bool extractZipToDirectory(const QString &zipPath, const QString &destDir)
+{
+    if (!QDir().mkpath(destDir)) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    const QString nativeZip = QDir::toNativeSeparators(zipPath);
+    const QString nativeDest = QDir::toNativeSeparators(destDir);
+    QProcess tarProc;
+    tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), nativeZip, QStringLiteral("-C"), nativeDest});
+    if (tarProc.waitForFinished(45000)
+        && tarProc.exitStatus() == QProcess::NormalExit
+        && tarProc.exitCode() == 0
+        && !QDir(destDir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty()) {
+        return true;
+    }
+    QProcess psProc;
+    QString psExe = QStandardPaths::findExecutable(QStringLiteral("powershell"));
+    if (psExe.isEmpty()) {
+        const QString sysRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+        const QString sysPs = QDir(sysRoot).filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        psExe = QFileInfo::exists(sysPs) ? sysPs : QStringLiteral("powershell");
+    }
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ZIP_PATH"), nativeZip);
+    env.insert(QStringLiteral("LC_DEST_DIR"), nativeDest);
+    psProc.setProcessEnvironment(env);
+    const QString psScript = QStringLiteral(
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+        "[System.IO.Compression.ZipFile]::ExtractToDirectory($env:LC_ZIP_PATH, $env:LC_DEST_DIR)");
+    const QByteArray utf16le(reinterpret_cast<const char *>(psScript.utf16()),
+                             static_cast<qsizetype>(psScript.size() * sizeof(char16_t)));
+    psProc.start(psExe, {QStringLiteral("-NoProfile"), QStringLiteral("-EncodedCommand"), QString::fromLatin1(utf16le.toBase64())});
+    return psProc.waitForFinished(45000) && psProc.exitStatus() == QProcess::NormalExit && psProc.exitCode() == 0;
+#else
+    QProcess proc;
+    proc.start(QStringLiteral("unzip"), {QStringLiteral("-oq"), zipPath, QStringLiteral("-d"), destDir});
+    return proc.waitForFinished(45000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+#endif
+}
+
+QImage renderPresenterSlideImage(const PresenterSlidePlan &plan)
+{
+    const double srcW = std::max(100.0, plan.width);
+    const double srcH = std::max(100.0, plan.height);
+    const double scale = std::min(static_cast<double>(kMaxPdfPageDimensionPx) / std::max(srcW, srcH), 2.0);
+    const int outW = std::max(1, static_cast<int>(std::lround(srcW * scale)));
+    const int outH = std::max(1, static_cast<int>(std::lround(srcH * scale)));
+
+    QImage canvas(outW, outH, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::white);
+
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.scale(static_cast<double>(outW) / srcW, static_cast<double>(outH) / srcH);
+
+    for (const auto &op : plan.ops) {
+        painter.save();
+        if (op.kind == 1 && op.color.isValid()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(op.color);
+            if (!op.polygons.isEmpty()) {
+                for (const QPolygonF &poly : op.polygons) {
+                    painter.drawPolygon(poly);
+                }
+            } else if (op.bounds.isValid()) {
+                painter.drawRect(op.bounds);
+            }
+        } else if (op.kind == 3 && !op.imagePath.isEmpty()) {
+            QImage layerImg(op.imagePath);
+            if (!layerImg.isNull()) {
+                painter.setTransform(op.transform, true);
+                painter.drawImage(0, 0, layerImg);
+            }
+        }
+        painter.restore();
+    }
+
+    painter.end();
+    return canvas;
+}
+
 } // namespace
 
 WhiteboardEngine::WhiteboardEngine(QObject *parent)
@@ -60,6 +352,29 @@ WhiteboardEngine::~WhiteboardEngine()
 {
     m_alive->store(false, std::memory_order_release);
     cancelAllPdfProcesses();
+}
+
+bool WhiteboardEngine::isPowerPointFileName(const QString &fileName)
+{
+    const QString lower = fileName.trimmed().toLower();
+    return lower.endsWith(QLatin1String(".pptx")) || lower.endsWith(QLatin1String(".ppt"));
+}
+
+bool WhiteboardEngine::isPowerPointContent(const LibreConnect::ContentInfo &info)
+{
+    return info.type.compare(QLatin1String("producer-hybrid"), Qt::CaseInsensitive) == 0
+        || isPowerPointFileName(info.name);
+}
+
+bool WhiteboardEngine::isSlideDocumentContent(const LibreConnect::ContentInfo &info)
+{
+    if (info.type.compare(QLatin1String("pdf2swf"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+    if (isPowerPointContent(info)) {
+        return true;
+    }
+    return info.name.trimmed().toLower().endsWith(QLatin1String(".pdf"));
 }
 
 const LibreConnect::PdfDocSlot *WhiteboardEngine::findSlot(int ctId) const noexcept
@@ -121,11 +436,14 @@ void WhiteboardEngine::reset()
     m_nativeWidth = 800.0;
     m_nativeHeight = 600.0;
     m_currentPdfState = {};
+    m_currentSlideTitle.clear();
     m_pointerVisible = false;
     m_pointerX = 50.0;
     m_pointerY = 50.0;
     m_pages.clear();
     m_lastWbPagePerCt.clear();
+    m_lastPdfStatePerCt.clear();
+    m_lastSlideTitlePerCt.clear();
     m_activeShapes.clear();
 
     emit contentChanged();
@@ -160,8 +478,9 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
         if (ev.kind == LibreConnect::ContentEvent::Kind::SwitchContent && ev.ctId > 0) {
             const auto infoIt = out.catalog.constFind(ev.ctId);
             const bool hasInfo = (infoIt != out.catalog.cend());
-            const bool isPdf = hasInfo && (infoIt->type == QStringLiteral("pdf2swf"));
-            if (isPdf && !out.pdfCtIds.contains(ev.ctId)) {
+            const bool isSlideDoc = hasInfo && isSlideDocumentContent(*infoIt);
+            const bool isPpt = hasInfo && isPowerPointContent(*infoIt);
+            if (isSlideDoc && !out.pdfCtIds.contains(ev.ctId)) {
                 out.pdfCtIds.push_back(ev.ctId);
             }
             if (ev.ctId != lastSectionCt) {
@@ -173,7 +492,8 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
                                           ? infoIt->name
                                           : WhiteboardEngine::tr("Content #%1").arg(ev.ctId);
                 sec.insert(QStringLiteral("label"), label);
-                sec.insert(QStringLiteral("isPdf"), isPdf);
+                sec.insert(QStringLiteral("isPdf"), isSlideDoc);
+                sec.insert(QStringLiteral("isPowerPoint"), isPpt);
                 out.contentSections.push_back(sec);
             }
         }
@@ -255,6 +575,10 @@ bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
         candidateDirs.push_back(docDir);
     }
 
+    const QString expectedPdfAlt = isPowerPointFileName(expected)
+                                       ? (QFileInfo(expected).completeBaseName() + QStringLiteral(".pdf"))
+                                       : QString();
+
     for (const QString &dirPath : candidateDirs) {
         QDir d(dirPath);
         if (!d.exists()) {
@@ -267,13 +591,34 @@ bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
             loadLocalPdf(exact, ctId);
             return true;
         }
-        const QStringList pdfs = d.entryList({QStringLiteral("*.pdf")}, QDir::Files);
-        for (const QString &f : pdfs) {
+        if (!expectedPdfAlt.isEmpty()) {
+            const QString exactAlt = d.filePath(expectedPdfAlt);
+            if (QFileInfo::exists(exactAlt)) {
+                m_systemSearchMessage = tr("Found %1 and loading...").arg(expectedPdfAlt);
+                emit pdfStateChanged();
+                loadLocalPdf(exactAlt, ctId);
+                return true;
+            }
+        }
+        const QStringList candidates = d.entryList(
+            {QStringLiteral("*.pdf"), QStringLiteral("*.pptx"), QStringLiteral("*.ppt")},
+            QDir::Files);
+        for (const QString &f : candidates) {
             if (f.compare(expected, Qt::CaseInsensitive) == 0) {
                 m_systemSearchMessage = tr("Found %1 and loading...").arg(f);
                 emit pdfStateChanged();
                 loadLocalPdf(d.filePath(f), ctId);
                 return true;
+            }
+        }
+        if (!expectedPdfAlt.isEmpty()) {
+            for (const QString &f : candidates) {
+                if (f.compare(expectedPdfAlt, Qt::CaseInsensitive) == 0) {
+                    m_systemSearchMessage = tr("Found %1 and loading...").arg(f);
+                    emit pdfStateChanged();
+                    loadLocalPdf(d.filePath(f), ctId);
+                    return true;
+                }
             }
         }
     }
@@ -321,6 +666,16 @@ QString WhiteboardEngine::promptTargetPdfDownloadUrl() const
     return slot ? slot->downloadUrl : QString();
 }
 
+bool WhiteboardEngine::promptTargetIsPowerPoint() const
+{
+    const int ctId = promptTargetPdfCtId();
+    if (ctId <= 0) {
+        return false;
+    }
+    const auto it = m_catalog.constFind(ctId);
+    return (it != m_catalog.cend()) && isPowerPointContent(*it);
+}
+
 int WhiteboardEngine::resolveTargetPdfCtId(int requestedCtId) const
 {
     if (requestedCtId > 0 && m_pdfSlots.contains(requestedCtId)) {
@@ -352,6 +707,32 @@ QString WhiteboardEngine::findPdftoppmExecutable()
     }
     const QString inPath = QStandardPaths::findExecutable(QStringLiteral("pdftoppm"));
     return inPath.isEmpty() ? QStringLiteral("pdftoppm") : inPath;
+#endif
+}
+
+QString WhiteboardEngine::findLibreOfficeExecutable()
+{
+#ifdef Q_OS_WIN
+    const QString sofficeInPath = QStandardPaths::findExecutable(QStringLiteral("soffice.exe"));
+    if (!sofficeInPath.isEmpty()) {
+        return sofficeInPath;
+    }
+    const QStringList candidates = {
+        QStringLiteral("C:/Program Files/LibreOffice/program/soffice.exe"),
+        QStringLiteral("C:/Program Files (x86)/LibreOffice/program/soffice.exe")
+    };
+    for (const QString &cand : candidates) {
+        if (QFileInfo::exists(cand)) {
+            return cand;
+        }
+    }
+    return {};
+#else
+    const QString sofficeInPath = QStandardPaths::findExecutable(QStringLiteral("soffice"));
+    if (!sofficeInPath.isEmpty()) {
+        return sofficeInPath;
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("libreoffice"));
 #endif
 }
 
@@ -389,6 +770,9 @@ void WhiteboardEngine::parseContentCatalog(const QString &xmlPath, QHash<int, Li
         QString name;
         QString type;
         QString downloadUrl;
+        QString theUrl;
+        double contentWidth = 0.0;
+        double contentHeight = 0.0;
     };
 
     QVector<CatalogFrame> stack;
@@ -398,6 +782,10 @@ void WhiteboardEngine::parseContentCatalog(const QString &xmlPath, QHash<int, Li
         const auto token = xml.readNext();
         if (token == QXmlStreamReader::StartElement) {
             const QStringView tag = xml.name();
+            if (tag == QLatin1String("oldValue")) {
+                xml.skipCurrentElement();
+                continue;
+            }
             if (tag == QLatin1String("Object")) {
                 stack.push_back(CatalogFrame{});
             } else if (!stack.isEmpty()) {
@@ -409,6 +797,18 @@ void WhiteboardEngine::parseContentCatalog(const QString &xmlPath, QHash<int, Li
                     stack.back().type = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
                 } else if (tag == QLatin1String("downloadUrl")) {
                     stack.back().downloadUrl = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                } else if (tag == QLatin1String("theUrl")) {
+                    stack.back().theUrl = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                } else if (tag == QLatin1String("contentW")) {
+                    const double w = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed().toDouble();
+                    if (w > 100.0) {
+                        stack.back().contentWidth = w;
+                    }
+                } else if (tag == QLatin1String("contentH")) {
+                    const double h = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed().toDouble();
+                    if (h > 100.0) {
+                        stack.back().contentHeight = h;
+                    }
                 }
             }
         } else if (token == QXmlStreamReader::EndElement) {
@@ -422,6 +822,16 @@ void WhiteboardEngine::parseContentCatalog(const QString &xmlPath, QHash<int, Li
                     info.name = frame.name;
                     info.type = frame.type;
                     info.downloadUrl = frame.downloadUrl;
+                    if (info.downloadUrl.isEmpty() && isPowerPointContent(info) && !frame.theUrl.isEmpty()) {
+                        const qsizetype defIdx = frame.theUrl.indexOf(QLatin1String("/default/"));
+                        if (defIdx > 0) {
+                            const QString scoPrefix = frame.theUrl.left(defIdx);
+                            const QString encodedName = QString::fromUtf8(QUrl::toPercentEncoding(frame.name));
+                            info.downloadUrl = scoPrefix + QStringLiteral("/output/") + encodedName + QStringLiteral("?download=zip");
+                        }
+                    }
+                    info.contentWidth = frame.contentWidth;
+                    info.contentHeight = frame.contentHeight;
                     if (info.type.isEmpty() && info.name.contains(QStringLiteral("Whiteboard"), Qt::CaseInsensitive)) {
                         info.type = QStringLiteral("whiteboard");
                     }
@@ -540,20 +950,26 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
             } else if (xml.name() == QLatin1String("Array") && method == QLatin1String("playEvent")) {
                 const bool isContent = (eventName == QLatin1String("setContentSo"));
                 const bool isPdf = (eventName == QLatin1String("setPdfContentSo"));
+                const bool isPpt = (eventName == QLatin1String("setPptLoaderSo"));
                 const bool isPointer = (eventName == QLatin1String("setPointerSo"));
                 const bool isWbMeta = (eventName == QLatin1String("setWBSo"));
                 const bool isWbPage = eventName.startsWith(QLatin1String("set_WB_So_"));
 
-                if (isPdf) {
+                if (isPdf || isPpt) {
                     ++pdfEventsOut;
                 } else if (isWbMeta || isWbPage) {
                     ++wbEventsOut;
                 }
 
-                if (!isContent && !isPdf && !isPointer && !isWbMeta && !isWbPage) {
+                if (!isContent && !isPdf && !isPpt && !isPointer && !isWbMeta && !isWbPage) {
                     xml.skipCurrentElement();
                     continue;
                 }
+
+                int pptSlideIndex = -1;
+                int pptFallbackSlideIndex = -1;
+                QString pptSlideTitle;
+                bool hasPptSlideTitle = false;
 
                 int wbPageNum = 0;
                 if (isWbPage) {
@@ -703,6 +1119,24 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
                             ev.pdfState = pdfSt;
                             eventsOut.push_back(ev);
                         }
+                    } else if (isPpt) {
+                        if (propName == QLatin1String("slideIndex")) {
+                            bool ok = false;
+                            const int idx = newValueStr.toInt(&ok);
+                            if (ok && idx >= 0) {
+                                pptSlideIndex = idx;
+                            }
+                        } else if (propName == QLatin1String("anyChangeSlideIndex")) {
+                            bool ok = false;
+                            const int idx = newValueStr.toInt(&ok);
+                            if (ok && idx >= 0) {
+                                pptFallbackSlideIndex = idx;
+                            }
+                        } else if (propName == QLatin1String("slideTitle")) {
+                            pptSlideTitle = newValueStr;
+                            hasPptSlideTitle = true;
+                        }
+                        // Note: animationState is "<playing_0_or_1>_<ms>" (e.g. "0_1200"), NOT a slide index.
                     } else if (isPointer) {
                         if (propName == QLatin1String("visible")) {
                             ptrEv.pointerVisible = (newValueStr == QLatin1String("true"));
@@ -746,6 +1180,29 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
                     }
                 }
 
+                if (isPpt) {
+                    const int resolvedSlide = (pptSlideIndex >= 0) ? pptSlideIndex : pptFallbackSlideIndex;
+                    if (resolvedSlide >= 0 || hasPptSlideTitle) {
+                        LibreConnect::ContentEvent pptEv;
+                        pptEv.timeSec = msgTimeSec;
+                        pptEv.kind = LibreConnect::ContentEvent::Kind::PdfState;
+                        pptEv.ctId = parseCtId;
+                        if (resolvedSlide >= 0) {
+                            pptEv.pdfState.pageNum = resolvedSlide;
+                            pptEv.pdfState.bottomPageNum = resolvedSlide;
+                            pptEv.pdfState.topPct = 0.0;
+                            pptEv.pdfState.bottomPct = 1.0;
+                            pptEv.pdfState.zoomRatio = 1.0;
+                            pptEv.pdfState.aspectRatio = 0.0; // resolved from catalog contentW/contentH in applyEvent
+                            pptEv.pdfState.valid = true;
+                        }
+                        if (hasPptSlideTitle) {
+                            pptEv.slideTitle = pptSlideTitle;
+                            pptEv.hasSlideTitle = true;
+                        }
+                        eventsOut.push_back(std::move(pptEv));
+                    }
+                }
                 if (isPointer && (ptrEv.hasPointerVisible || ptrEv.hasPointerX || ptrEv.hasPointerY)) {
                     eventsOut.push_back(ptrEv);
                 }
@@ -809,11 +1266,14 @@ void WhiteboardEngine::rebuildStateUpTo(int eventIndex)
     m_nativeWidth = 800.0;
     m_nativeHeight = 600.0;
     m_currentPdfState = {};
+    m_currentSlideTitle.clear();
     m_pointerVisible = false;
     m_pointerX = 50.0;
     m_pointerY = 50.0;
     m_pages.clear();
     m_lastWbPagePerCt.clear();
+    m_lastPdfStatePerCt.clear();
+    m_lastSlideTitlePerCt.clear();
 
     for (int i = 0; i <= eventIndex; ++i) {
         applyEvent(m_events[i]);
@@ -825,15 +1285,43 @@ void WhiteboardEngine::rebuildStateUpTo(int eventIndex)
 void WhiteboardEngine::applyEvent(const LibreConnect::ContentEvent &ev)
 {
     switch (ev.kind) {
-    case LibreConnect::ContentEvent::Kind::SwitchContent:
+    case LibreConnect::ContentEvent::Kind::SwitchContent: {
         m_currentCtId = ev.ctId;
         m_currentWbPage = m_lastWbPagePerCt.value(m_currentCtId, 0);
+        m_currentPdfState = m_lastPdfStatePerCt.value(m_currentCtId);
+        m_currentSlideTitle = m_lastSlideTitlePerCt.value(m_currentCtId);
+        const auto catIt = m_catalog.constFind(m_currentCtId);
+        if (catIt != m_catalog.cend() && catIt->contentWidth > 100.0 && catIt->contentHeight > 100.0) {
+            m_nativeWidth = catIt->contentWidth;
+            m_nativeHeight = catIt->contentHeight;
+        }
         break;
+    }
     case LibreConnect::ContentEvent::Kind::PdfState:
-        m_currentPdfState = ev.pdfState;
-        if (currentContentIsPdf()) {
-            m_currentWbPage = m_currentPdfState.pageNum;
-            m_lastWbPagePerCt.insert(m_currentCtId, m_currentWbPage);
+        if (ev.pdfState.valid) {
+            LibreConnect::PdfViewState st = ev.pdfState;
+            if (st.aspectRatio <= 0.2) {
+                const auto catIt = m_catalog.constFind(m_currentCtId);
+                if (catIt != m_catalog.cend() && catIt->contentWidth > 100.0 && catIt->contentHeight > 100.0) {
+                    st.aspectRatio = catIt->contentWidth / catIt->contentHeight;
+                } else {
+                    st.aspectRatio = 4.0 / 3.0;
+                }
+            }
+            m_currentPdfState = st;
+            if (m_currentCtId > 0) {
+                m_lastPdfStatePerCt.insert(m_currentCtId, m_currentPdfState);
+            }
+            if (currentContentIsPdf()) {
+                m_currentWbPage = m_currentPdfState.pageNum;
+                m_lastWbPagePerCt.insert(m_currentCtId, m_currentWbPage);
+            }
+        }
+        if (ev.hasSlideTitle) {
+            m_currentSlideTitle = ev.slideTitle;
+            if (m_currentCtId > 0) {
+                m_lastSlideTitlePerCt.insert(m_currentCtId, m_currentSlideTitle);
+            }
         }
         break;
     case LibreConnect::ContentEvent::Kind::WbPageChange:
@@ -905,13 +1393,32 @@ bool WhiteboardEngine::currentContentIsPdf() const
         return false;
     }
     const auto it = m_catalog.constFind(m_currentCtId);
-    return (it != m_catalog.cend()) && (it->type == QStringLiteral("pdf2swf"));
+    return (it != m_catalog.cend()) && isSlideDocumentContent(*it);
+}
+
+bool WhiteboardEngine::currentContentIsPowerPoint() const
+{
+    if (m_currentCtId <= 0) {
+        return false;
+    }
+    const auto it = m_catalog.constFind(m_currentCtId);
+    return (it != m_catalog.cend()) && isPowerPointContent(*it);
 }
 
 QString WhiteboardEngine::expectedPdfName() const
 {
     const auto *slot = findSlot(resolveTargetPdfCtId());
     return slot ? slot->expectedName : QString();
+}
+
+bool WhiteboardEngine::expectedPdfIsPowerPoint() const
+{
+    const int ctId = resolveTargetPdfCtId();
+    if (ctId <= 0) {
+        return false;
+    }
+    const auto it = m_catalog.constFind(ctId);
+    return (it != m_catalog.cend()) && isPowerPointContent(*it);
 }
 
 QString WhiteboardEngine::expectedPdfDownloadUrl() const
@@ -972,7 +1479,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     }
     const QFileInfo info(localPath);
     if (!info.exists() || !info.isFile()) {
-        m_pdfSlots[ctId].statusMessage = tr("PDF file not found.");
+        m_pdfSlots[ctId].statusMessage = tr("Slide file not found.");
         emit pdfStateChanged();
         return;
     }
@@ -989,19 +1496,286 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     const QString absPath = info.absoluteFilePath();
     const QString fileName = info.fileName();
 
-    // Remember user's chosen PDF path for this expected PDF filename
+    // Remember user's chosen slide file path for this expected document filename
     if (!slot.expectedName.isEmpty()) {
         QSettings settings;
         settings.setValue(QStringLiteral("pdfMappings/%1").arg(slot.expectedName), absPath);
         settings.sync();
     }
 
-    slot.sourcePdfPath = absPath;
+    slot.sourcePdfPath.clear();
     slot.totalPageCount = 0;
     slot.pageFiles.clear();
     slot.imageCache.clear();
     slot.imageCacheOrder.clear();
     slot.pendingPages.clear();
+    slot.loading = true;
+
+    if (fileName.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+        loadPresenterZipIntoSlot(ctId, gen, absPath, fileName);
+        return;
+    }
+
+    if (isPowerPointFileName(fileName)) {
+        const QString loExe = findLibreOfficeExecutable();
+        if (loExe.isEmpty()) {
+            slot.loading = false;
+            slot.statusMessage = tr("PowerPoint conversion requires LibreOffice. Install LibreOffice, or export the presentation to PDF and load the PDF.");
+            emit pdfStateChanged();
+            return;
+        }
+
+        const QString outDirPath = m_extractedDir + QStringLiteral("/ppt_convert_ct%1_g%2").arg(ctId).arg(gen);
+        const QString profileDirPath = outDirPath + QStringLiteral("/lo_profile");
+        QDir(profileDirPath).mkpath(QStringLiteral("."));
+
+        slot.statusMessage = tr("Converting PowerPoint %1 to PDF...").arg(fileName);
+        emit pdfStateChanged();
+
+        auto *proc = new QProcess(this);
+        slot.process = proc;
+        const QString expectedBaseName = info.completeBaseName();
+
+        connect(proc, &QProcess::errorOccurred, this, [this, ctId, gen, proc](QProcess::ProcessError) {
+            auto it = m_pdfSlots.find(ctId);
+            if (it == m_pdfSlots.end() || it->jobGen != gen || it->process != proc) {
+                return;
+            }
+            it->loading = false;
+            it->statusMessage = tr("Failed to start LibreOffice for PowerPoint conversion.");
+            it->process = nullptr;
+            proc->deleteLater();
+            emit pdfStateChanged();
+        });
+
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, ctId, gen, proc, outDirPath, expectedBaseName, fileName](int exitCode, QProcess::ExitStatus exitStatus) {
+            auto it = m_pdfSlots.find(ctId);
+            if (it == m_pdfSlots.end() || it->jobGen != gen || it->process != proc) {
+                proc->deleteLater();
+                return;
+            }
+            it->process = nullptr;
+            proc->deleteLater();
+
+            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                it->loading = false;
+                it->statusMessage = tr("PowerPoint conversion failed. Export the file to PDF and load the PDF instead.");
+                emit pdfStateChanged();
+                return;
+            }
+
+            QDir outDir(outDirPath);
+            QString convertedPdf = outDir.filePath(expectedBaseName + QStringLiteral(".pdf"));
+            if (!QFileInfo::exists(convertedPdf)) {
+                const QStringList pdfs = outDir.entryList({QStringLiteral("*.pdf")}, QDir::Files);
+                if (!pdfs.isEmpty()) {
+                    convertedPdf = outDir.filePath(pdfs.first());
+                }
+            }
+            if (!QFileInfo::exists(convertedPdf)) {
+                it->loading = false;
+                it->statusMessage = tr("PowerPoint conversion produced no PDF output.");
+                emit pdfStateChanged();
+                return;
+            }
+
+            loadPdfFileIntoSlot(ctId, gen, convertedPdf, fileName);
+        });
+
+        const QString profileArg = QStringLiteral("-env:UserInstallation=") + QUrl::fromLocalFile(profileDirPath).toString();
+        proc->start(loExe, {
+            profileArg,
+            QStringLiteral("--headless"),
+            QStringLiteral("--norestore"),
+            QStringLiteral("--nolockcheck"),
+            QStringLiteral("--convert-to"),
+            QStringLiteral("pdf"),
+            QStringLiteral("--outdir"),
+            outDirPath,
+            absPath
+        });
+        return;
+    }
+
+    loadPdfFileIntoSlot(ctId, gen, absPath, fileName);
+}
+
+
+void WhiteboardEngine::loadPresenterZipIntoSlot(int ctId, quint64 gen, const QString &zipPath, const QString &displayFileName)
+{
+    auto slotIt = m_pdfSlots.find(ctId);
+    if (slotIt == m_pdfSlots.end() || slotIt->jobGen != gen) {
+        return;
+    }
+    auto &slot = slotIt.value();
+    slot.loading = true;
+    slot.statusMessage = tr("Extracting slides from %1...").arg(displayFileName);
+    emit pdfStateChanged();
+
+    const QString workDir = m_extractedDir + QStringLiteral("/ppt_pkg_ct%1_g%2").arg(ctId).arg(gen);
+    const QString pkgDir = workDir + QStringLiteral("/pkg");
+    const QString outPngDir = workDir + QStringLiteral("/slides");
+    QDir().mkpath(outPngDir);
+
+    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+    slot.cancelFlag = cancelFlag;
+
+    const QPointer<WhiteboardEngine> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    // Step 1: Extract ZIP in background thread so UI stays responsive
+    QThread *extractWorker = QThread::create([self, alive, cancelFlag, ctId, gen, zipPath, pkgDir, outPngDir, displayFileName]() {
+        const bool ok = extractZipToDirectory(zipPath, pkgDir);
+        QString projectJsPath = QDir(pkgDir).filePath(QStringLiteral("data/html/Project.js"));
+        QString resourcesDir = QDir(pkgDir).filePath(QStringLiteral("data/resources/ha"));
+        QByteArray projectJsBytes;
+        if (ok && QFileInfo::exists(projectJsPath)) {
+            QFile f(projectJsPath);
+            if (f.open(QIODevice::ReadOnly)) {
+                projectJsBytes = f.readAll();
+            }
+        }
+
+        if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, cancelFlag, ctId, gen, ok, projectJsBytes, resourcesDir, outPngDir, displayFileName]() {
+                    if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire) || !self) {
+                        return;
+                    }
+                    auto it = self->m_pdfSlots.find(ctId);
+                    if (it == self->m_pdfSlots.end() || it->jobGen != gen) {
+                        return;
+                    }
+                    if (!ok || projectJsBytes.isEmpty()) {
+                        it->loading = false;
+                        it->cancelFlag.reset();
+                        it->statusMessage = WhiteboardEngine::tr("No slides were found in the presentation package.");
+                        emit self->pdfStateChanged();
+                        return;
+                    }
+
+                    // Step 2: Evaluate Project.js on main thread with QJSEngine (~5ms)
+                    QString jsSrc = QString::fromUtf8(projectJsBytes);
+                    const qsizetype vcfgIdx = jsSrc.indexOf(QLatin1String("var vconfigdata"));
+                    if (vcfgIdx > 0) {
+                        jsSrc.truncate(vcfgIdx);
+                    }
+
+                    QJSEngine jsEngine;
+                    const QJSValue projectData = jsEngine.evaluate(
+                        QStringLiteral("(function(){\n") + jsSrc + QStringLiteral("\nreturn typeof projectdata !== 'undefined' ? projectdata : null;\n})()"));
+                    if (projectData.isError() || !projectData.isObject()) {
+                        it->loading = false;
+                        it->cancelFlag.reset();
+                        it->statusMessage = WhiteboardEngine::tr("Failed to parse presentation slide metadata.");
+                        emit self->pdfStateChanged();
+                        return;
+                    }
+
+                    const QJSValue dx = projectData.property(QStringLiteral("dx"));
+                    const int slideCount = dx.isArray() ? dx.property(QStringLiteral("length")).toInt() : 0;
+                    if (slideCount <= 0) {
+                        it->loading = false;
+                        it->cancelFlag.reset();
+                        it->statusMessage = WhiteboardEngine::tr("No slides were found in the presentation package.");
+                        emit self->pdfStateChanged();
+                        return;
+                    }
+
+                    const double defaultW = projectData.property(QStringLiteral("de")).toNumber();
+                    const double defaultH = projectData.property(QStringLiteral("df")).toNumber();
+
+                    QVector<PresenterSlidePlan> plans;
+                    plans.reserve(slideCount);
+                    for (int i = 0; i < slideCount; ++i) {
+                        const QString slideKey = dx.property(i).toString();
+                        PresenterSlidePlan plan;
+                        plan.width = (defaultW > 100.0) ? defaultW : 960.0;
+                        plan.height = (defaultH > 100.0) ? defaultH : 720.0;
+                        collectPresenterSlideOps(projectData, slideKey, resourcesDir, plan.ops, plan.width, plan.height);
+                        plans.push_back(std::move(plan));
+                    }
+
+                    it->statusMessage = WhiteboardEngine::tr("Rendering %1 slides...").arg(slideCount);
+                    emit self->pdfStateChanged();
+
+                    // Step 3: Composite all slides to PNGs in background thread (pure QImage + QPainter)
+                    QThread *renderWorker = QThread::create([self, alive, cancelFlag, ctId, gen, plans, outPngDir, displayFileName]() {
+                        QStringList renderedFiles;
+                        renderedFiles.reserve(plans.size());
+                        const QDir outDir(outPngDir);
+                        for (int i = 0; i < plans.size(); ++i) {
+                            if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+                                return;
+                            }
+                            const QImage img = renderPresenterSlideImage(plans[i]);
+                            const QString pngPath = outDir.filePath(
+                                QStringLiteral("slide-%1.png").arg(i + 1, 4, 10, QLatin1Char('0')));
+                            if (img.save(pngPath, "PNG")) {
+                                renderedFiles.push_back(pngPath);
+                            }
+                        }
+
+                        if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+                            return;
+                        }
+                        if (QCoreApplication *app2 = QCoreApplication::instance()) {
+                            QMetaObject::invokeMethod(
+                                app2,
+                                [self, alive, cancelFlag, ctId, gen, renderedFiles, displayFileName]() {
+                                    if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire) || !self) {
+                                        return;
+                                    }
+                                    auto slotIt2 = self->m_pdfSlots.find(ctId);
+                                    if (slotIt2 == self->m_pdfSlots.end() || slotIt2->jobGen != gen) {
+                                        return;
+                                    }
+                                    slotIt2->loading = false;
+                                    slotIt2->cancelFlag.reset();
+                                    slotIt2->pageFiles = renderedFiles;
+                                    slotIt2->totalPageCount = static_cast<int>(renderedFiles.size());
+                                    slotIt2->imageCache.clear();
+                                    slotIt2->imageCacheOrder.clear();
+                                    if (renderedFiles.isEmpty()) {
+                                        slotIt2->statusMessage = WhiteboardEngine::tr("No slides were found in the presentation package.");
+                                    } else {
+                                        slotIt2->loadedFileName = displayFileName;
+                                        slotIt2->statusMessage = WhiteboardEngine::tr("%1 (%2 slides loaded)")
+                                                                     .arg(displayFileName)
+                                                                     .arg(renderedFiles.size());
+                                    }
+                                    emit self->pdfStateChanged();
+                                    emit self->frameChanged();
+                                },
+                                Qt::QueuedConnection);
+                        }
+                    });
+                    QObject::connect(renderWorker, &QThread::finished, renderWorker, &QObject::deleteLater);
+                    renderWorker->start();
+                },
+                Qt::QueuedConnection);
+        }
+    });
+    connect(extractWorker, &QThread::finished, extractWorker, &QObject::deleteLater);
+    extractWorker->start();
+}
+
+void WhiteboardEngine::loadPdfFileIntoSlot(int ctId, quint64 gen, const QString &pdfPath, const QString &displayFileName)
+{
+    auto slotIt = m_pdfSlots.find(ctId);
+    if (slotIt == m_pdfSlots.end() || slotIt->jobGen != gen) {
+        return;
+    }
+    auto &slot = slotIt.value();
+    const QString absPath = pdfPath;
+    const QString fileName = displayFileName;
+
+    slot.sourcePdfPath = absPath;
     slot.loading = true;
     slot.statusMessage = tr("Opening %1...").arg(fileName);
     emit pdfStateChanged();

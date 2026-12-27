@@ -1796,7 +1796,9 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
         // FileDialog nameFilters must never contain Unicode BiDi control characters (breaks xdg-desktop-portal glob parsing)
         const QStringList faFileFilters = {
             QCoreApplication::translate("Main", "ZIP files (*.zip *.ZIP)"),
+            QCoreApplication::translate("Main", "Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)"),
             QCoreApplication::translate("Main", "PDF files (*.pdf *.PDF)"),
+            QCoreApplication::translate("Main", "PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)"),
             QCoreApplication::translate("Main", "All files (*)"),
             QCoreApplication::translate("ExportDialog", "M4A audio (*.m4a)"),
             QCoreApplication::translate("ExportDialog", "MP4 video (*.mp4)"),

@@ -43,6 +43,9 @@ DownloadFormSubmission parseDownloadFormHtml(const QString &html,
                                              const QUrl &responseUrl,
                                              const QString &host);
 bool extractPdfFromZipBytes(const QByteArray &zipBytes, QByteArray &pdfBytesOut);
+bool extractSlideDocumentFromBytes(const QByteArray &rawBytes,
+                                   QByteArray &docBytesOut,
+                                   QString *detectedExtOut = nullptr);
 
 class ZipStreamWriter
 {
@@ -98,7 +101,8 @@ FailureInfo classifyPdfFailure(int httpStatus,
 
 QString buildSafePdfOutputPath(const QString &downloadsDir,
                                const QString &fileName,
-                               QString *safeFileNameOut = nullptr);
+                               QString *safeFileNameOut = nullptr,
+                               const QString &extension = QStringLiteral(".pdf"));
 
 ProgressUpdate formatDownloadProgress(qint64 receivedBytes,
                                       qint64 totalBytes,

@@ -59,7 +59,9 @@ Rectangle {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Instructor PDF is missing from this ZIP")
+                    text: root.whiteboardEngine.promptTargetIsPowerPoint
+                          ? qsTr("Instructor PowerPoint is missing from this ZIP")
+                          : qsTr("Instructor PDF is missing from this ZIP")
                     font.pixelSize: 16
                     font.bold: true
                     color: "#f8fafc"
@@ -199,18 +201,23 @@ Rectangle {
                     AppButton {
                         Layout.fillWidth: true
                         enabled: !root.webSession.downloading
-                        text: qsTr("Choose PDF Manually")
+                        text: root.whiteboardEngine.promptTargetIsPowerPoint
+                              ? qsTr("Choose PowerPoint or PDF")
+                              : qsTr("Choose PDF Manually")
                         onClicked: {
                             const targetId = root.whiteboardEngine.promptTargetPdfCtId
                             root.webSession.clearLastError()
-                            root.closed()
                             root.manualPickRequested(targetId)
                         }
                     }
 
                     AppButton {
                         Layout.fillWidth: true
-                        text: root.webSession.downloading ? qsTr("Cancel Download") : qsTr("Continue Without PDF")
+                        text: root.webSession.downloading
+                              ? qsTr("Cancel Download")
+                              : (root.whiteboardEngine.promptTargetIsPowerPoint
+                                 ? qsTr("Continue Without Slides")
+                                 : qsTr("Continue Without PDF"))
                         onClicked: {
                             if (root.webSession.downloading) {
                                 root.webSession.cancelDownload()

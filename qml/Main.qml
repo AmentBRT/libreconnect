@@ -301,9 +301,16 @@ ApplicationWindow {
     FileDialog {
         id: pdfDialog
         title: engine.whiteboardEngine.expectedPdfName !== ""
-               ? qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName)
-               : qsTr("Select Instructor PDF")
-        nameFilters: [qsTr("PDF files (*.pdf *.PDF)"), qsTr("All files (*)")]
+               ? (engine.whiteboardEngine.expectedPdfIsPowerPoint
+                  ? qsTr("Select Instructor Slides (%1)").arg(engine.whiteboardEngine.expectedPdfName)
+                  : qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName))
+               : qsTr("Select Instructor Slides")
+        nameFilters: [
+            qsTr("Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)"),
+            qsTr("PDF files (*.pdf *.PDF)"),
+            qsTr("PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)"),
+            qsTr("All files (*)")
+        ]
         onAccepted: {
             const targetId = root.pendingManualPdfCtId > 0
                              ? root.pendingManualPdfCtId
@@ -551,7 +558,8 @@ ApplicationWindow {
                     webSession: sessionManager
                     onManualPickRequested: (targetCtId) => {
                         root.pendingManualPdfCtId = targetCtId
-                        pdfDialog.open()
+                        root.showMissingPdfPrompt = false
+                        Qt.callLater(function() { pdfDialog.open() })
                     }
                     onOpenLiveLoginRequested: root.openPortalForMissingPdf()
                     onClosed: root.showMissingPdfPrompt = false

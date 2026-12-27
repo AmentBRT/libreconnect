@@ -1,6 +1,8 @@
 #include "WhiteboardRenderer.h"
 #include "WhiteboardEngine.h"
 
+#include <QFont>
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
@@ -255,6 +257,42 @@ void WhiteboardRenderer::paintFrame(QPainter *painter,
             for (double gy = stageRect.top() + step; gy < stageRect.bottom(); gy += step) {
                 painter->drawLine(QPointF(stageRect.left(), gy), QPointF(stageRect.right(), gy));
             }
+        }
+
+        // Unattached slide deck indicator: show live slide number + title beneath instructor strokes
+        if (isPdf && stageRect.width() >= 220.0 && stageRect.height() >= 120.0) {
+            const bool isPpt = engine->currentContentIsPowerPoint();
+            const QString slideTitle = engine->currentSlideTitle().trimmed();
+            QString headerText = isPpt
+                                     ? WhiteboardEngine::tr("Slide %1").arg(engine->currentPdfPage())
+                                     : WhiteboardEngine::tr("Page %1").arg(engine->currentPdfPage());
+            if (!slideTitle.isEmpty()) {
+                headerText += QStringLiteral("  •  ") + slideTitle;
+            }
+
+            painter->save();
+            QFont badgeFont = painter->font();
+            badgeFont.setPixelSize(13);
+            badgeFont.setBold(true);
+            painter->setFont(badgeFont);
+
+            const QFontMetricsF fm(badgeFont);
+            const double maxTextW = std::max(80.0, stageRect.width() - 56.0);
+            const QString elided = fm.elidedText(headerText, Qt::ElideRight, maxTextW);
+            const double pillW = std::min(stageRect.width() - 24.0, fm.horizontalAdvance(elided) + 28.0);
+            const double pillH = 30.0;
+            const QRectF pillRect(stageRect.left() + (stageRect.width() - pillW) * 0.5,
+                                  stageRect.top() + 14.0,
+                                  pillW,
+                                  pillH);
+
+            painter->setPen(QPen(darkBoard ? QColor(59, 130, 246, 110) : QColor(37, 99, 235, 90), 1.0));
+            painter->setBrush(darkBoard ? QColor(15, 23, 42, 195) : QColor(241, 245, 249, 220));
+            painter->drawRoundedRect(pillRect, 8.0, 8.0);
+
+            painter->setPen(darkBoard ? QColor(QStringLiteral("#e2e8f0")) : QColor(QStringLiteral("#1e293b")));
+            painter->drawText(pillRect.adjusted(10.0, 0.0, -10.0, 0.0), Qt::AlignCenter, elided);
+            painter->restore();
         }
     }
 

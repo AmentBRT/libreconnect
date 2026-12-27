@@ -181,7 +181,9 @@ Item {
         let label = qsTr("Bookmark")
         if (wb.hasContent) {
             if (wb.currentContentIsPdf) {
-                label = qsTr("PDF Page %1").arg(wb.currentPdfPage)
+                label = wb.currentContentIsPowerPoint
+                        ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                        : qsTr("PDF Page %1").arg(wb.currentPdfPage)
             } else {
                 label = qsTr("Board %1").arg(wb.currentWbPage)
             }
@@ -328,24 +330,32 @@ Item {
                             color: root.timelineEngine.whiteboardEngine.currentContentIsPdf ? "#172554" : "#2e1065"
                             border.width: 1
                             border.color: root.timelineEngine.whiteboardEngine.currentContentIsPdf ? "#1d4ed8" : "#7c3aed"
-                            implicitWidth: contentBadgeRow.implicitWidth + 16
+                            Layout.maximumWidth: 260
+                            implicitWidth: Math.min(260, contentBadgeRow.implicitWidth + 16)
                             implicitHeight: 28
 
                             RowLayout {
                                 id: contentBadgeRow
-                                anchors.centerIn: parent
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
                                 spacing: 6
 
                                 Label {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 170
                                     text: root.timelineEngine.whiteboardEngine.currentContentName
                                     color: "#f8fafc"
                                     font.pixelSize: 12
                                     font.bold: true
+                                    elide: Text.ElideRight
                                 }
 
                                 Label {
                                     text: root.timelineEngine.whiteboardEngine.currentContentIsPdf
-                                          ? qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
+                                          ? (root.timelineEngine.whiteboardEngine.currentContentIsPowerPoint
+                                             ? qsTr("• Slide %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
+                                             : qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage))
                                           : qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentWbPage)
                                     color: "#cbd5e1"
                                     font.pixelSize: 12
@@ -361,11 +371,27 @@ Item {
 
                         Label {
                             Layout.fillWidth: true
-                            text: root.timelineEngine.whiteboardEngine.pdfStatusMessage !== ""
-                                  ? root.timelineEngine.whiteboardEngine.pdfStatusMessage
-                                  : (root.timelineEngine.whiteboardEngine.currentContentIsPdf && !root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it")
-                                     : "")
+                            text: {
+                                const wb = root.timelineEngine.whiteboardEngine
+                                if (wb.pdfLoading) {
+                                    return wb.pdfStatusMessage
+                                }
+                                if (wb.pdfLoaded && wb.currentContentIsPowerPoint && wb.currentSlideTitle !== "") {
+                                    return wb.currentSlideTitle
+                                }
+                                if (wb.pdfStatusMessage !== "") {
+                                    return wb.pdfStatusMessage
+                                }
+                                if (wb.currentContentIsPdf && !wb.pdfLoaded) {
+                                    if (wb.currentContentIsPowerPoint) {
+                                        return wb.currentSlideTitle !== ""
+                                               ? qsTr("%1 • Load .pptx or exported PDF to view slides").arg(wb.currentSlideTitle)
+                                               : qsTr("Adobe Connect does not bundle PowerPoint files in the ZIP; load the .pptx or exported PDF")
+                                    }
+                                    return qsTr("Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it")
+                                }
+                                return ""
+                            }
                             color: root.timelineEngine.whiteboardEngine.pdfLoading
                                    ? "#60a5fa"
                                    : (root.timelineEngine.whiteboardEngine.pdfLoaded ? "#4ade80" : "#94a3b8")
@@ -378,11 +404,19 @@ Item {
                             primary: root.timelineEngine.whiteboardEngine.expectedPdfName !== "" && !root.timelineEngine.whiteboardEngine.pdfLoaded
                             visible: root.timelineEngine.whiteboardEngine.expectedPdfName !== ""
                             enabled: !root.timelineEngine.whiteboardEngine.pdfLoading
-                            text: root.timelineEngine.whiteboardEngine.pdfLoading
-                                  ? qsTr("Loading PDF...")
-                                  : (root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("Change PDF")
-                                     : qsTr("Load PDF (%1)").arg(root.timelineEngine.whiteboardEngine.expectedPdfName))
+                            text: {
+                                const wb = root.timelineEngine.whiteboardEngine
+                                const isPpt = wb.expectedPdfIsPowerPoint
+                                if (wb.pdfLoading) {
+                                    return isPpt ? qsTr("Loading slides...") : qsTr("Loading PDF...")
+                                }
+                                if (wb.pdfLoaded) {
+                                    return isPpt ? qsTr("Change Slides") : qsTr("Change PDF")
+                                }
+                                return isPpt ? qsTr("Load Slides") : qsTr("Load PDF")
+                            }
+                            ToolTip.visible: hovered && root.timelineEngine.whiteboardEngine.expectedPdfName !== ""
+                            ToolTip.text: root.timelineEngine.whiteboardEngine.expectedPdfName
                             onClicked: root.openPdfRequested()
                         }
 

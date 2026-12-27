@@ -1807,6 +1807,22 @@
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
     </message>
+    <message>
+        <source>Select Instructor Slides (%1)</source>
+        <translation>انتخاب اسلاید استاد (%1)</translation>
+    </message>
+    <message>
+        <source>Select Instructor Slides</source>
+        <translation>انتخاب اسلاید استاد</translation>
+    </message>
+    <message>
+        <source>Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</source>
+        <translation>فایل‌های اسلاید (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</translation>
+    </message>
+    <message>
+        <source>PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)</source>
+        <translation>فایل‌های پاورپوینت (*.pptx *.PPTX *.ppt *.PPT)</translation>
+    </message>
 </context>
 <context>
     <name>MissingPdfDialog</name>
@@ -1859,6 +1875,18 @@
         <location filename="../qml/MissingPdfDialog.qml" line="213"/>
         <source>Continue Without PDF</source>
         <translation>ادامه بدون ⁦PDF⁩</translation>
+    </message>
+    <message>
+        <source>Instructor PowerPoint is missing from this ZIP</source>
+        <translation>پاورپوینت استاد در این فایل ZIP وجود ندارد</translation>
+    </message>
+    <message>
+        <source>Choose PowerPoint or PDF</source>
+        <translation>انتخاب پاورپوینت یا PDF</translation>
+    </message>
+    <message>
+        <source>Continue Without Slides</source>
+        <translation>ادامه بدون اسلاید</translation>
     </message>
 </context>
 <context>
@@ -2588,6 +2616,38 @@
         <location filename="../qml/PlayerView.qml" line="1007"/>
         <source>Cinema fullscreen mode (F)</source>
         <translation>حالت سینمایی تمام‌صفحه (F)</translation>
+    </message>
+    <message>
+        <source>Slide %1</source>
+        <translation>اسلاید %1</translation>
+    </message>
+    <message>
+        <source>• Slide %1</source>
+        <translation>• اسلاید %1</translation>
+    </message>
+    <message>
+        <source>%1 • Load .pptx or exported PDF to view slides</source>
+        <translation>%1 • برای نمایش اسلایدها فایل .pptx یا PDF خروجی را بارگذاری کنید</translation>
+    </message>
+    <message>
+        <source>Adobe Connect does not bundle PowerPoint files in the ZIP; load the .pptx or exported PDF</source>
+        <translation>ادوبی کانکت فایل پاورپوینت را داخل ZIP قرار نمی‌دهد؛ فایل .pptx یا PDF خروجی آن را بارگذاری کنید</translation>
+    </message>
+    <message>
+        <source>Loading slides...</source>
+        <translation>در حال بارگذاری اسلایدها...</translation>
+    </message>
+    <message>
+        <source>Change Slides</source>
+        <translation>تغییر اسلایدها</translation>
+    </message>
+    <message>
+        <source>Load Slides</source>
+        <translation>بارگذاری اسلاید</translation>
+    </message>
+    <message>
+        <source>Load PDF</source>
+        <translation>بارگذاری PDF</translation>
     </message>
 </context>
 <context>
@@ -3692,6 +3752,58 @@
         <location filename="../src/player/WhiteboardEngine.cpp" line="1131"/>
         <source>%1 (%2 pages loaded)</source>
         <translation>%1 (%2 صفحه بارگذاری شد)</translation>
+    </message>
+    <message>
+        <source>Slide %1</source>
+        <translation>اسلاید %1</translation>
+    </message>
+    <message>
+        <source>Page %1</source>
+        <translation>صفحهٔ %1</translation>
+    </message>
+    <message>
+        <source>Slide file not found.</source>
+        <translation>فایل اسلاید پیدا نشد.</translation>
+    </message>
+    <message>
+        <source>PowerPoint conversion requires LibreOffice. Install LibreOffice, or export the presentation to PDF and load the PDF.</source>
+        <translation>تبدیل پاورپوینت نیازمند LibreOffice است. LibreOffice را نصب کنید، یا فایل را به PDF خروجی بگیرید و PDF را بارگذاری کنید.</translation>
+    </message>
+    <message>
+        <source>Converting PowerPoint %1 to PDF...</source>
+        <translation>در حال تبدیل پاورپوینت %1 به PDF...</translation>
+    </message>
+    <message>
+        <source>Failed to start LibreOffice for PowerPoint conversion.</source>
+        <translation>اجرای LibreOffice برای تبدیل پاورپوینت ناموفق بود.</translation>
+    </message>
+    <message>
+        <source>PowerPoint conversion failed. Export the file to PDF and load the PDF instead.</source>
+        <translation>تبدیل پاورپوینت ناموفق بود. فایل را به PDF خروجی بگیرید و نسخهٔ PDF را بارگذاری کنید.</translation>
+    </message>
+    <message>
+        <source>PowerPoint conversion produced no PDF output.</source>
+        <translation>تبدیل پاورپوینت هیچ خروجی PDF تولید نکرد.</translation>
+    </message>
+    <message>
+        <source>Extracting slides from %1...</source>
+        <translation>در حال استخراج اسلایدها از %1...</translation>
+    </message>
+    <message>
+        <source>No slides were found in the presentation package.</source>
+        <translation>هیچ اسلایدی در بستهٔ ارائه پیدا نشد.</translation>
+    </message>
+    <message>
+        <source>Failed to parse presentation slide metadata.</source>
+        <translation>خواندن اطلاعات اسلایدهای ارائه ناموفق بود.</translation>
+    </message>
+    <message>
+        <source>Rendering %1 slides...</source>
+        <translation>در حال رندر %1 اسلاید...</translation>
+    </message>
+    <message>
+        <source>%1 (%2 slides loaded)</source>
+        <translation>%1 (%2 اسلاید بارگذاری شد)</translation>
     </message>
 </context>
 </TS>

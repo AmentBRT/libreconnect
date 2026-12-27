@@ -30,6 +30,7 @@ private slots:
     void testMpvFilterRuntimeErrorDetection();
     void testFlvNativeProbeAndNestedZipOpen();
     void testWhiteboardEngineParsing();
+    void testPowerPointProducerHybridParsing();
     void testChatXmlAndChatModelSync();
     void testUnicodePersianZipPathExtraction();
     void testAvSyncDriftPolicy();
@@ -305,6 +306,142 @@ void PlayerTests::testWhiteboardEngineParsing()
     wb.applyParsedData(std::move(badParsed));
     wb.updatePosition(5.0);
     QVERIFY(!wb.hasContent());
+}
+
+void PlayerTests::testPowerPointProducerHybridParsing()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QDateTime globalT0 = QDateTime::fromString(QStringLiteral("2026-12-22T10:00:00"), Qt::ISODate);
+
+    const QDir sessionDir(QDir(tmpDir.path()).filePath(QStringLiteral("ppt_session")));
+    QVERIFY(sessionDir.mkpath(QStringLiteral(".")));
+
+    {
+        QFile cat(sessionDir.filePath(QStringLiteral("indexstream.xml")));
+        QVERIFY(cat.open(QIODevice::WriteOnly | QIODevice::Text));
+        cat.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Object>\n"
+            "    <newValue><documentDescriptor>"
+            "<ctID>9</ctID><theName>Ch 7 (Pairwise Alignment).pptx</theName>"
+            "<theType>producer-hybrid</theType><contentW>960</contentW><contentH>720</contentH>"
+            "<theUrl>/_a7/pl39alllupr3/default/viewer.swf</theUrl>"
+            "</documentDescriptor></newValue>\n"
+            "    <oldValue><documentDescriptor>"
+            "<ctID>9</ctID><theName>StaleOldName.pptx</theName>"
+            "<theType>producer-hybrid</theType><contentW>640</contentW><contentH>480</contentH>"
+            "</documentDescriptor></oldValue>\n"
+            "  </Object>\n"
+            "  <Object><ctID>12</ctID><theName>Whiteboard 12</theName><theType>whiteboard</theType></Object>\n"
+            "</root>\n");
+    }
+    {
+        QFile ftc(sessionDir.filePath(QStringLiteral("ftcontent1.xml")));
+        QVERIFY(ftc.open(QIODevice::WriteOnly | QIODevice::Text));
+        ftc.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Tue Dec 22 10:00:00 2026</Date></Message>\n"
+            "  <Message time=\"1000\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>9</newValue></Object></Array></Message>\n"
+            "  <Message time=\"1500\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>slideIndex</name><newValue>0</newValue></Object>"
+            "<Object><name>slideTitle</name><newValue>Type I Alignment</newValue></Object></Array></Message>\n"
+            "  <Message time=\"2000\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>animationState</name><newValue>0_1200</newValue></Object></Array></Message>\n"
+            "  <Message time=\"3000\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>slideIndex</name><newValue>1</newValue></Object></Array></Message>\n"
+            "  <Message time=\"3100\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>slideTitle</name><newValue>Score of Type I Semi-global Alignment</newValue></Object></Array></Message>\n"
+            "  <Message time=\"3500\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>animationState</name><newValue>1_1233.3333</newValue></Object></Array></Message>\n"
+            "  <Message time=\"4000\"><Method>playEvent</Method><String>setWBSo</String>"
+            "<Array><Object><name>currentPage</name><newValue>1</newValue></Object>"
+            "<Object><name>nativeWidth</name><newValue>800</newValue></Object>"
+            "<Object><name>nativeHeight</name><newValue>600</newValue></Object></Array></Message>\n"
+            "  <Message time=\"4500\"><Method>playEvent</Method><String>set_WB_So_1</String>"
+            "<Array><Object><code>change</code><name>p1</name><newValue>"
+            "<type>rectangle</type><x>40</x><y>50</y><width>120</width><height>60</height>"
+            "<strokeCol>255</strokeCol><depth>1</depth></newValue></Object></Array></Message>\n"
+            "  <Message time=\"5000\"><Method>playEvent</Method><String>setPptLoaderSo</String>"
+            "<Array><Object><name>anyChangeSlideIndex</name><newValue>2</newValue></Object></Array></Message>\n"
+            "  <Message time=\"6000\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>12</newValue></Object></Array></Message>\n"
+            "  <Message time=\"7000\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>9</newValue></Object></Array></Message>\n"
+            "</root>\n");
+    }
+
+    auto parsed = WhiteboardEngine::parseFromDirectory(sessionDir.path(), globalT0);
+    QCOMPARE(parsed.pdfCtIds, QVector<int>({9}));
+    QVERIFY(parsed.pdfEventCount >= 6);
+    QCOMPARE(parsed.catalog.value(9).name, QStringLiteral("Ch 7 (Pairwise Alignment).pptx"));
+    QCOMPARE(parsed.catalog.value(9).contentWidth, 960.0);
+    QCOMPARE(parsed.catalog.value(9).contentHeight, 720.0);
+
+    WhiteboardEngine wb;
+    wb.applyParsedData(std::move(parsed), sessionDir.path());
+    QVERIFY(wb.hasContent());
+    QVERIFY(wb.hasMissingPdfs());
+    QCOMPARE(wb.totalPdfCount(), 1);
+    QVERIFY(wb.promptTargetIsPowerPoint());
+    QCOMPARE(wb.promptTargetPdfName(), QStringLiteral("Ch 7 (Pairwise Alignment).pptx"));
+    QCOMPARE(wb.promptTargetPdfDownloadUrl(),
+             QStringLiteral("/_a7/pl39alllupr3/output/Ch%207%20%28Pairwise%20Alignment%29.pptx?download=zip"));
+
+    // At 2.5s: slide 1 (0-based 0), animationState ignored, catalog dimensions applied
+    wb.updatePosition(2.5);
+    QCOMPARE(wb.currentCtId(), 9);
+    QVERIFY(wb.currentContentIsPdf());
+    QVERIFY(wb.currentContentIsPowerPoint());
+    QCOMPARE(wb.currentPdfPage(), 1);
+    QCOMPARE(wb.currentSlideTitle(), QStringLiteral("Type I Alignment"));
+    QCOMPARE(wb.nativeWidth(), 960.0);
+    QCOMPARE(wb.nativeHeight(), 720.0);
+    QVERIFY(qAbs(wb.currentPdfState().aspectRatio - (960.0 / 720.0)) < 0.01);
+
+    // At 4.8s: split slideIndex + slideTitle messages preserve slide 2 (0-based 1) + title + overlaid stroke
+    wb.updatePosition(4.8);
+    QCOMPARE(wb.currentPdfPage(), 2);
+    QCOMPARE(wb.currentSlideTitle(), QStringLiteral("Score of Type I Semi-global Alignment"));
+    QCOMPARE(wb.activeShapeCount(), 1);
+    QCOMPARE(wb.activeShapes().at(0).id, QStringLiteral("p1"));
+
+    // At 5.5s: anyChangeSlideIndex fallback advances to slide 3 (0-based 2)
+    wb.updatePosition(5.5);
+    QCOMPARE(wb.currentPdfPage(), 3);
+    QCOMPARE(wb.activeShapeCount(), 0);
+
+    // At 6.5s: switched to standalone Whiteboard
+    wb.updatePosition(6.5);
+    QCOMPARE(wb.currentCtId(), 12);
+    QVERIFY(!wb.currentContentIsPdf());
+    QVERIFY(!wb.currentContentIsPowerPoint());
+    QVERIFY(wb.currentSlideTitle().isEmpty());
+
+    // At 7.5s: switching back to PowerPoint restores last slide (3) and last title
+    wb.updatePosition(7.5);
+    QCOMPARE(wb.currentCtId(), 9);
+    QVERIFY(wb.currentContentIsPowerPoint());
+    QCOMPARE(wb.currentPdfPage(), 3);
+    QCOMPARE(wb.currentSlideTitle(), QStringLiteral("Score of Type I Semi-global Alignment"));
+
+    // Seek backward to 4.8s: state rebuild restores slide 2 + title + overlaid stroke
+    wb.updatePosition(4.8);
+    QCOMPARE(wb.currentPdfPage(), 2);
+    QCOMPARE(wb.currentSlideTitle(), QStringLiteral("Score of Type I Semi-global Alignment"));
+    QCOMPARE(wb.activeShapeCount(), 1);
+
+    // System search should match an exported <base>.pdf sitting in the session folder
+    {
+        QFile exportedPdf(sessionDir.filePath(QStringLiteral("Ch 7 (Pairwise Alignment).pdf")));
+        QVERIFY(exportedPdf.open(QIODevice::WriteOnly));
+        exportedPdf.write("%PDF-1.4\n%%EOF\n");
+    }
+    QVERIFY(wb.searchSystemForPdf(9));
+    QVERIFY(wb.systemSearchMessage().contains(QStringLiteral("Ch 7 (Pairwise Alignment).pdf")));
 }
 
 void PlayerTests::testChatXmlAndChatModelSync()

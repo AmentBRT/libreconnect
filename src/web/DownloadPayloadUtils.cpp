@@ -171,6 +171,127 @@ DownloadFormSubmission parseDownloadFormHtml(const QString &html,
     return out;
 }
 
+namespace {
+bool isOle2PptMagic(const QByteArray &bytes)
+{
+    static constexpr char kOle2[8] = {
+        static_cast<char>(0xD0), static_cast<char>(0xCF),
+        static_cast<char>(0x11), static_cast<char>(0xE0),
+        static_cast<char>(0xA1), static_cast<char>(0xB1),
+        static_cast<char>(0x1A), static_cast<char>(0xE1)
+    };
+    return bytes.size() >= 8 && bytes.startsWith(QByteArray::fromRawData(kOle2, 8));
+}
+
+bool isPptxPackageBytes(const QByteArray &bytes)
+{
+    return bytes.startsWith("PK\x03\x04")
+        && (bytes.contains("ppt/presentation.xml") || bytes.contains("ppt/slides/"));
+}
+} // namespace
+
+bool extractSlideDocumentFromBytes(const QByteArray &rawBytes,
+                                   QByteArray &docBytesOut,
+                                   QString *detectedExtOut)
+{
+    auto setExt = [&](const QString &ext) {
+        if (detectedExtOut) {
+            *detectedExtOut = ext;
+        }
+    };
+
+    if (rawBytes.startsWith("%PDF-")) {
+        docBytesOut = rawBytes;
+        setExt(QStringLiteral(".pdf"));
+        return true;
+    }
+    if (isOle2PptMagic(rawBytes)) {
+        docBytesOut = rawBytes;
+        setExt(QStringLiteral(".ppt"));
+        return true;
+    }
+    if (isPptxPackageBytes(rawBytes)) {
+        docBytesOut = rawBytes;
+        setExt(QStringLiteral(".pptx"));
+        return true;
+    }
+    if (!rawBytes.startsWith("PK\x03\x04")) {
+        return false;
+    }
+    if (rawBytes.contains("data/html/Project.js")) {
+        docBytesOut = rawBytes;
+        setExt(QStringLiteral(".zip"));
+        return true;
+    }
+
+    if (extractPdfFromZipBytes(rawBytes, docBytesOut)) {
+        setExt(QStringLiteral(".pdf"));
+        return true;
+    }
+
+    // Wrapper ZIP containing a .pptx or .ppt file
+    QTemporaryDir tmpDir;
+    if (!tmpDir.isValid()) {
+        return false;
+    }
+    const QString zipPath = tmpDir.filePath(QStringLiteral("payload.zip"));
+    const QString extractDir = tmpDir.filePath(QStringLiteral("extracted"));
+    if (!QDir().mkpath(extractDir)) {
+        return false;
+    }
+    {
+        QFile zf(zipPath);
+        if (!zf.open(QIODevice::WriteOnly) || zf.write(rawBytes) != rawBytes.size()) {
+            return false;
+        }
+    }
+
+    bool extractedOk = false;
+#ifdef Q_OS_WIN
+    QProcess tarProc;
+    tarProc.start(QStringLiteral("tar"),
+                  {QStringLiteral("-xf"), QDir::toNativeSeparators(zipPath),
+                   QStringLiteral("-C"), QDir::toNativeSeparators(extractDir)});
+    extractedOk = tarProc.waitForFinished(30000)
+        && tarProc.exitStatus() == QProcess::NormalExit
+        && tarProc.exitCode() == 0;
+#else
+    QProcess proc;
+    proc.start(QStringLiteral("unzip"), {QStringLiteral("-oq"), zipPath, QStringLiteral("-d"), extractDir});
+    extractedOk = proc.waitForFinished(30000)
+        && proc.exitStatus() == QProcess::NormalExit
+        && proc.exitCode() == 0;
+#endif
+    if (!extractedOk) {
+        return false;
+    }
+
+    QDirIterator it(extractDir, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString lower = path.toLower();
+        if (!lower.endsWith(QLatin1String(".pptx")) && !lower.endsWith(QLatin1String(".ppt"))) {
+            continue;
+        }
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray data = f.readAll();
+        if (lower.endsWith(QLatin1String(".pptx")) && isPptxPackageBytes(data)) {
+            docBytesOut = data;
+            setExt(QStringLiteral(".pptx"));
+            return true;
+        }
+        if (lower.endsWith(QLatin1String(".ppt")) && isOle2PptMagic(data)) {
+            docBytesOut = data;
+            setExt(QStringLiteral(".ppt"));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool extractPdfFromZipBytes(const QByteArray &zipBytes, QByteArray &pdfBytesOut)
 {
     if (!zipBytes.startsWith("PK\x03\x04")) {
@@ -524,16 +645,28 @@ FailureInfo classifyPdfFailure(int httpStatus,
 
 QString buildSafePdfOutputPath(const QString &downloadsDir,
                                const QString &fileName,
-                               QString *safeFileNameOut)
+                               QString *safeFileNameOut,
+                               const QString &extension)
 {
     QDir dlDir(downloadsDir);
     QString rawStem = QFileInfo(fileName).fileName();
     if (rawStem.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) {
         rawStem.chop(4);
+    } else if (rawStem.endsWith(QStringLiteral(".pptx"), Qt::CaseInsensitive)) {
+        rawStem.chop(5);
+    } else if (rawStem.endsWith(QStringLiteral(".ppt"), Qt::CaseInsensitive)) {
+        rawStem.chop(4);
+    } else if (rawStem.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
+        rawStem.chop(4);
     }
+    const QString normExt = (extension == QLatin1String(".pptx")
+                             || extension == QLatin1String(".ppt")
+                             || extension == QLatin1String(".zip"))
+                                ? extension
+                                : QStringLiteral(".pdf");
     const QString safeName =
         FormatUtils::sanitizeFileComponent(rawStem, QStringLiteral("slides"))
-        + QStringLiteral(".pdf");
+        + normExt;
 
     const QString baseClean = QDir::cleanPath(dlDir.absolutePath());
     const QString outPath = QDir::cleanPath(dlDir.filePath(safeName));
