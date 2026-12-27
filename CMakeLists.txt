@@ -264,6 +264,7 @@ target_include_directories(libreconnect_lib
 target_compile_definitions(libreconnect_lib
     PUBLIC
         LIBRECONNECT_VERSION="${PROJECT_VERSION}"
+        $<$<CXX_COMPILER_ID:MSVC>:_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR>
 )
 
 target_link_libraries(libreconnect_lib

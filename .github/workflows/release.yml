@@ -499,7 +499,29 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/libreconnect.exe" "$stage/libreconnect.exe" -Force
 
-          windeployqt.exe --release --qmldir qml --no-translations --compiler-runtime "$stage/libreconnect.exe"
+          windeployqt.exe --release --qmldir qml --no-translations "$stage/libreconnect.exe"
+
+          # Bundle matching MSVC x64 CRT runtime DLLs alongside libreconnect.exe (fixes Issue #2)
+          $crtDir = $null
+          if ($env:VCToolsRedistDir -and (Test-Path $env:VCToolsRedistDir)) {
+            $crtDir = Get-ChildItem -Path $env:VCToolsRedistDir -Directory -Filter "Microsoft.VC14*.CRT" -Recurse |
+              Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|spectre' } |
+              Select-Object -First 1
+          }
+          if (-not $crtDir) {
+            $crtDir = Get-ChildItem -Path "${env:ProgramFiles}\Microsoft Visual Studio" -Directory -Filter "Microsoft.VC14*.CRT" -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|spectre' } |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $crtDir) { throw "Could not locate x64 MSVC CRT redistributable directory" }
+          Write-Host "Bundling MSVC CRT DLLs from: $($crtDir.FullName)"
+          foreach ($dll in @("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll")) {
+            $srcDll = Join-Path $crtDir.FullName $dll
+            if (Test-Path $srcDll) {
+              Copy-Item $srcDll "$stage/$dll" -Force
+            }
+          }
+          Write-Host ("Bundled msvcp140.dll version: " + (Get-Item "$stage/msvcp140.dll").VersionInfo.FileVersion)
 
           $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
           if (-not $mpvDll) { throw "libmpv-2.dll not found" }
@@ -508,7 +530,7 @@ jobs:
           Copy-Item "deps/ffprobe.exe" "$stage/ffprobe.exe" -Force
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
+          foreach ($req in @("libreconnect.exe", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
             if (-not (Test-Path "$stage/$req")) {
               throw "Missing required bundled binary: $req"
             }
