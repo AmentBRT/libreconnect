@@ -116,6 +116,12 @@ ApplicationWindow {
         root.currentTab = 1
     }
 
+    function openManualPdfPicker(targetCtId) {
+        root.pendingManualPdfCtId = targetCtId
+        root.showMissingPdfPrompt = false
+        manualPdfOpenTimer.restart()
+    }
+
     function toggleLibraryPanel() {
         const next = !settingsStore.libraryPanelVisible
         if (next && root.singleSidePaneMode && settingsStore.chatPanelVisible) {
@@ -319,6 +325,14 @@ ApplicationWindow {
             engine.whiteboardEngine.loadLocalPdf(selectedFile, targetId)
         }
         onRejected: root.pendingManualPdfCtId = -1
+    }
+
+    // Owned by root so closing missingPdfLoader never cancels the deferred FileDialog.open()
+    Timer {
+        id: manualPdfOpenTimer
+        interval: 0
+        repeat: false
+        onTriggered: pdfDialog.open()
     }
 
     // Pro Player Keyboard Shortcuts (guarded against modals & text search input)
@@ -556,11 +570,7 @@ ApplicationWindow {
                 MissingPdfDialog {
                     whiteboardEngine: engine.whiteboardEngine
                     webSession: sessionManager
-                    onManualPickRequested: (targetCtId) => {
-                        root.pendingManualPdfCtId = targetCtId
-                        root.showMissingPdfPrompt = false
-                        Qt.callLater(function() { pdfDialog.open() })
-                    }
+                    onManualPickRequested: (targetCtId) => root.openManualPdfPicker(targetCtId)
                     onOpenLiveLoginRequested: root.openPortalForMissingPdf()
                     onClosed: root.showMissingPdfPrompt = false
                 }
