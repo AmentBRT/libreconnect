@@ -1,6 +1,6 @@
 # Maintainer: Amirreza <amirreza-a2a@users.noreply.github.com>
 pkgname=libreconnect
-pkgver=0.9.2
+pkgver=0.9.3
 pkgrel=1
 pkgdesc="Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
 arch=('x86_64')
@@ -14,12 +14,15 @@ depends=(
   'mpv'
   'ffmpeg'
   'hicolor-icon-theme'
+  'zlib'
 )
 makedepends=(
   'cmake'
   'ninja'
   'pkgconf'
   'qt6-tools'
+  'rust'
+  'git'
 )
 optdepends=(
   'poppler: fallback PDF rendering via pdftoppm'
@@ -31,7 +34,8 @@ build() {
   cd "${srcdir}/${pkgname}-${pkgver}"
   cmake -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX=/usr
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DLIBRECONNECT_REQUIRE_TINYASR=ON
   cmake --build build -j"$(nproc)"
 }
 

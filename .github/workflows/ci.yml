@@ -172,7 +172,7 @@ jobs:
         shell: pwsh
         run: |
           $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot" -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build --parallel
 
       - name: Copy Runtime DLLs & Run Unit Tests (CTest)
