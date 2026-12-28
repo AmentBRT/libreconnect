@@ -126,6 +126,7 @@ private slots:
     void testSrtSubtitleWriterAndFfmpegProgressParser();
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
     void testVideoEncoderSelectionAndFallbackPlans();
+    void testSpeechSrtFormattingAndPlanBuilder();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -521,6 +522,64 @@ void ExportTests::testVideoEncoderSelectionAndFallbackPlans()
     QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-preset")));
     QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-tune")));
     QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-crf")));
+}
+
+
+void ExportTests::testSpeechSrtFormattingAndPlanBuilder()
+{
+    using namespace LibreConnect;
+
+    QVector<TranscriptWord> words = {
+        {QStringLiteral("مقاومت"), 0.20, 0.65, false},
+        {QStringLiteral("ورودی"), 0.66, 1.10, false},
+        {QStringLiteral("کامان"), 1.12, 1.55, false},
+        {QStringLiteral("امیتر"), 1.56, 2.00, false},
+        {QStringLiteral("مهمه."), 2.02, 2.45, false},
+        {QStringLiteral("حالا"), 4.20, 4.60, true},
+        {QStringLiteral("مثال"), 4.62, 5.05, false},
+        {QStringLiteral("بعدی."), 5.06, 5.50, false}
+    };
+
+    const QVector<TranscriptSegment> segs = groupWordsIntoSegments(words);
+    QCOMPARE(segs.size(), 2);
+    QVERIFY(segs.at(0).text.contains(QStringLiteral("کامان امیتر")));
+    QVERIFY(segs.at(1).paragraphStart);
+
+    const QString srt = formatSpeechSrt(words, 10.0);
+    QVERIFY(srt.contains(QStringLiteral("1\n00:00:00,200 --> 00:00:02,450")));
+    QVERIFY(srt.contains(QStringLiteral("2\n00:00:04,200 --> 00:00:05,500")));
+
+    // Out-of-order words + totalDuration overrun tail clamp must never emit overlapping/duplicate cues
+    QVector<TranscriptWord> overrunWords = {
+        {QStringLiteral("دیرتر"), 10.60, 10.90, true},
+        {QStringLiteral("عادی"), 1.00, 1.80, false},
+        {QStringLiteral("اضافی"), 10.20, 10.50, true}
+    };
+    const QString clampedSrt = formatSpeechSrt(overrunWords, 10.0);
+    QVERIFY(clampedSrt.contains(QStringLiteral("1\n00:00:01,000 --> 00:00:10,000")));
+    QVERIFY(!clampedSrt.contains(QStringLiteral("2\n00:00:09,900 --> 00:00:10,000")));
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString speechSrtPath = tmpDir.filePath(QStringLiteral("speech.srt"));
+    QVERIFY(writeSpeechSrtFile(words, 10.0, speechSrtPath));
+    QVERIFY(QFileInfo::exists(speechSrtPath));
+
+    ExportPlanInput planIn;
+    planIn.preset = ExportPreset::Telegram;
+    planIn.hasScreenshare = true;
+    planIn.totalDuration = 10.0;
+    planIn.audioSegments = {{QStringLiteral("/tmp/a.flv"), QStringLiteral("a.flv"), false, QDateTime(), 0.0, 10.0}};
+    planIn.videoSegments = {{QStringLiteral("/tmp/v.flv"), QStringLiteral("v.flv"), true, QDateTime(), 0.0, 10.0}};
+    planIn.srtPath = QStringLiteral("/tmp/chat.srt");
+    planIn.speechSrtPath = speechSrtPath;
+    planIn.outputPath = QStringLiteral("/tmp/out.mp4");
+
+    const FfmpegPlan plan = buildFfmpegPlan(planIn);
+    QVERIFY(plan.arguments.contains(QStringLiteral("title=Chat")));
+    QVERIFY(plan.arguments.contains(QStringLiteral("title=Speech")));
+    QVERIFY(plan.arguments.contains(QStringLiteral("-metadata:s:s:0")));
+    QVERIFY(plan.arguments.contains(QStringLiteral("-metadata:s:s:1")));
 }
 
 QTEST_MAIN(ExportTests)

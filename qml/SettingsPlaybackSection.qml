@@ -8,6 +8,7 @@ ColumnLayout {
 
     required property AppSettings appSettings
     property var deepFilterManager: null
+    property var tinyAsrManager: null
 
     signal feedbackRequested(string message, bool isError)
 
@@ -270,6 +271,139 @@ ColumnLayout {
                 subtitle: qsTr("When disabled, Studio mode uses the lightweight built-in neural model")
                 checked: root.appSettings.deepFilterEnabled
                 onToggled: (v) => root.appSettings.deepFilterEnabled = v
+            }
+        }
+
+        SettingsSectionCard {
+            visible: Boolean(root.tinyAsrManager && root.tinyAsrManager.supported)
+            heading: qsTr("Offline Speech-to-Text (TinyASR)")
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Generate searchable Persian/English class transcripts and SRT subtitles completely offline (~33 MB model).")
+                color: "#94a3b8"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    text: qsTr("Speech Model:")
+                    color: "#cbd5e1"
+                    font.pixelSize: 12
+                }
+
+                AppButton {
+                    compact: true
+                    primary: root.appSettings.tinyAsrModel === "en-fa"
+                    enabled: !(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                    text: qsTr("Persian + English (Recommended)")
+                    onClicked: {
+                        root.appSettings.tinyAsrModel = "en-fa"
+                        if (root.tinyAsrManager) root.tinyAsrManager.selectedModel = "en-fa"
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    primary: root.appSettings.tinyAsrModel === "fa"
+                    enabled: !(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                    text: qsTr("Persian Only (fa)")
+                    onClicked: {
+                        root.appSettings.tinyAsrModel = "fa"
+                        if (root.tinyAsrManager) root.tinyAsrManager.selectedModel = "fa"
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: (root.tinyAsrManager && root.tinyAsrManager.installed)
+                          ? qsTr("Installed (%1)").arg(root.tinyAsrManager.installedSizeText)
+                          : qsTr("Not downloaded")
+                    color: (root.tinyAsrManager && root.tinyAsrManager.installed) ? "#86efac" : "#94a3b8"
+                    font.pixelSize: 12
+                }
+
+                AppButton {
+                    compact: true
+                    primary: true
+                    visible: !(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                             && !(root.tinyAsrManager && root.tinyAsrManager.installed)
+                    text: qsTr("Download Model")
+                    onClicked: { if (root.tinyAsrManager) root.tinyAsrManager.install(root.appSettings.tinyAsrModel) }
+                }
+
+                AppButton {
+                    compact: true
+                    visible: !(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                             && Boolean(root.tinyAsrManager && root.tinyAsrManager.installed)
+                    text: qsTr("Remove Models")
+                    onClicked: {
+                        root.tinyAsrManager.uninstall()
+                        root.feedbackRequested(qsTr("TinyASR models removed."), false)
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    visible: Boolean(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                    text: qsTr("Cancel")
+                    onClicked: { if (root.tinyAsrManager) root.tinyAsrManager.cancelInstall() }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: Boolean(root.tinyAsrManager && root.tinyAsrManager.downloading)
+                spacing: 4
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.tinyAsrManager ? root.tinyAsrManager.statusText : ""
+                    color: "#93c5fd"
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 6
+                    LayoutMirroring.enabled: false
+                    LayoutMirroring.childrenInherit: false
+                    radius: 3
+                    color: "#1e293b"
+
+                    Rectangle {
+                        width: parent.width * Math.max(0.02, Math.min(1.0, root.tinyAsrManager ? root.tinyAsrManager.progress : 0.0))
+                        height: parent.height
+                        radius: 3
+                        color: "#3b82f6"
+                    }
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: Boolean(root.tinyAsrManager) && root.tinyAsrManager.errorMessage !== ""
+                text: root.tinyAsrManager ? root.tinyAsrManager.errorMessage : ""
+                color: "#fca5a5"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            SettingsToggleRow {
+                title: qsTr("Show live speech subtitles on player")
+                subtitle: qsTr("Displays synchronized captions when a class transcript is available")
+                checked: root.appSettings.showSpeechSubtitles
+                onToggled: (v) => root.appSettings.showSpeechSubtitles = v
             }
         }
     }

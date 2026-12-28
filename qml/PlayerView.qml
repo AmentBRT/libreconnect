@@ -10,6 +10,7 @@ Item {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
     property var deepFilterManager: null
+    property var transcriptModel: null
     required property LibraryModel libraryModel
     property bool fullscreenMode: false
 
@@ -293,6 +294,9 @@ Item {
                 onPositionChanged: {
                     root.timelineEngine.chatModel.updatePlaybackRecordingTime(position)
                     root.timelineEngine.whiteboardEngine.updatePosition(position)
+                    if (root.transcriptModel) {
+                        root.transcriptModel.updatePosition(position)
+                    }
                 }
 
                 onPlayingChanged: {
@@ -664,6 +668,39 @@ Item {
                 id: osdPill
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: root.fullscreenMode ? 24 : 58
+            }
+
+            // Live Speech Subtitle Overlay (works on screenshare, whiteboard, PDF, and PPT)
+            Rectangle {
+                id: speechSubtitlePill
+                visible: root.mediaReady
+                         && root.appSettings.showSpeechSubtitles
+                         && root.transcriptModel !== null
+                         && root.transcriptModel.activeSubtitleText !== ""
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: root.fullscreenMode ? 132 : 48
+                width: Math.max(0, Math.min((parent ? parent.width : 0) - 48, speechSubLabel.implicitWidth + 32))
+                height: speechSubLabel.implicitHeight + 16
+                radius: 10
+                color: "#d9090d16"
+                border.width: 1
+                border.color: "#334155"
+                z: 18
+
+                Label {
+                    id: speechSubLabel
+                    anchors.centerIn: parent
+                    width: Math.max(0, Math.min((speechSubtitlePill.parent ? speechSubtitlePill.parent.width : 0) - 80, implicitWidth))
+                    text: root.transcriptModel ? root.transcriptModel.activeSubtitleText : ""
+                    textFormat: Text.PlainText
+                    color: "#f8fafc"
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.35
+                }
             }
 
             // Loader-gated Stage Overlays (Empty State, Audio-Only Fallback, ZIP Loading)

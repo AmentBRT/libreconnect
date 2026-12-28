@@ -15,6 +15,9 @@
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
 #include "WhiteboardEngine.h"
+#include "TranscriptEngine.h"
+#include "TranscriptModel.h"
+#include "TranscriptStudyExport.h"
 
 class PlayerTests : public QObject
 {
@@ -35,6 +38,8 @@ private slots:
     void testUnicodePersianZipPathExtraction();
     void testAvSyncDriftPolicy();
     void testMainstreamXmlMillisecondOffsets();
+    void testTranscriptModelAndEngineCache();
+    void testTranscriptEngineRealNativeAudio();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -779,6 +784,206 @@ void PlayerTests::testMainstreamXmlMillisecondOffsets()
     QVERIFY(qAbs((cam5Offset - cam3Offset) - 1224.196) < 0.001);
     // Still anchored close to globalT0 wall-clock (~9.9s) so chat/whiteboard stay aligned:
     QVERIFY(cam3Offset >= 9.5 && cam3Offset <= 10.5);
+}
+
+
+void PlayerTests::testTranscriptModelAndEngineCache()
+{
+    using namespace LibreConnect;
+
+    // 1) JSON parsing with paragraph break tokens and segment offset shifting
+    bool pendingPara = false;
+    const QByteArray sampleJson = QByteArrayLiteral(
+        R"([{"text":"سلام","start":0.10,"end":0.40},{"text":"\n\n","start":0.40,"end":0.40},{"text":"تقویت‌کننده","start":1.00,"end":1.60}])");
+    const QVector<TranscriptWord> parsed = TranscriptEngine::parseTinyAsrWordsJson(sampleJson, 10.0, pendingPara);
+    QCOMPARE(parsed.size(), 2);
+    QCOMPARE(parsed.at(0).text, QStringLiteral("سلام"));
+    QCOMPARE(parsed.at(0).startSec, 10.10);
+    QCOMPARE(parsed.at(0).paragraphBreak, false);
+    QCOMPARE(parsed.at(1).text, QStringLiteral("تقویت‌کننده"));
+    QCOMPARE(parsed.at(1).startSec, 11.00);
+    QCOMPARE(parsed.at(1).paragraphBreak, true);
+
+    // 2) Context hint builder
+    QVector<ChatEntry> chats = {
+        {1.0, QStringLiteral("Ali"), QStringLiteral("استاد جدول PAM و Common Emitter چطوره؟"), QString()}
+    };
+    const QString hint = TranscriptEngine::buildContextHint(QStringLiteral("الکترونیک_۱"), chats);
+    QVERIFY(hint.contains(QStringLiteral("PAM")));
+    QVERIFY(hint.contains(QStringLiteral("Common")));
+
+    // 3) TranscriptModel search, binary-search position sync, subtitle overlay & export
+    TranscriptModel model;
+    model.setWords(parsed);
+    QCOMPARE(model.wordCount(), 2);
+    QCOMPARE(model.totalCount(), 2);
+    QCOMPARE(model.count(), 2);
+
+    model.updatePosition(11.20);
+    QCOMPARE(model.activeIndex(), 1);
+    QCOMPARE(model.activeSubtitleText(), QStringLiteral("تقویت‌کننده"));
+
+    model.setSearchQuery(QStringLiteral("تقویت"));
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.activeIndex(), 0);
+
+    // Zero-match search query & clean recovery
+    model.setSearchQuery(QStringLiteral("عبارت‌ناموجود"));
+    QCOMPARE(model.count(), 0);
+    QCOMPARE(model.activeIndex(), -1);
+    model.setSearchQuery(QString());
+    QCOMPARE(model.count(), 2);
+    QCOMPARE(model.activeIndex(), 1);
+
+    // Incremental monotonic append should NOT trigger full modelReset
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy insertSpy(&model, &QAbstractItemModel::rowsInserted);
+    QVector<TranscriptWord> extraMonotonic = {
+        {QStringLiteral("خروجی"), 25.00, 25.60, true}
+    };
+    model.appendWords(extraMonotonic);
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(insertSpy.count(), 1);
+    QCOMPARE(model.count(), 3);
+
+    // Out-of-order multi-track words are stably sorted for binary search safety
+    QVector<TranscriptWord> outOfOrder = {
+        {QStringLiteral("دوم"), 8.0, 8.5, true},
+        {QStringLiteral("اول"), 2.0, 2.5, false}
+    };
+    TranscriptModel sortedModel;
+    sortedModel.setWords(outOfOrder);
+    QCOMPARE(sortedModel.segments().size(), 2);
+    QCOMPARE(sortedModel.segments().at(0).text, QStringLiteral("اول"));
+    QCOMPARE(sortedModel.segments().at(1).text, QStringLiteral("دوم"));
+    sortedModel.updatePosition(2.2);
+    QCOMPARE(sortedModel.activeIndex(), 0);
+    sortedModel.updatePosition(8.2);
+    QCOMPARE(sortedModel.activeIndex(), 1);
+
+    // Cancel safety on idle engine
+    TranscriptEngine idleEngine;
+    idleEngine.cancel();
+    QVERIFY(!idleEngine.transcribing());
+
+    // 4) Cache round-trip + SRT/TXT export
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString cacheFile = tmpDir.filePath(QStringLiteral("session.transcript.json"));
+    QVERIFY(TranscriptEngine::saveCacheFile(cacheFile, QStringLiteral("en-fa"), parsed));
+
+    QString loadedModel;
+    QVector<TranscriptWord> loadedWords;
+    QVERIFY(TranscriptEngine::loadCacheFile(cacheFile, &loadedModel, &loadedWords));
+    QCOMPARE(loadedModel, QStringLiteral("en-fa"));
+    QCOMPARE(loadedWords.size(), 2);
+    QCOMPARE(loadedWords.at(1).paragraphBreak, true);
+
+    const QString srtOut = tmpDir.filePath(QStringLiteral("out.srt"));
+    const QString txtOut = tmpDir.filePath(QStringLiteral("out.txt"));
+    const QString mdOut = tmpDir.filePath(QStringLiteral("study.md"));
+    QVERIFY(model.exportSrt(srtOut, 20.0));
+    QVERIFY(model.exportPlainText(txtOut));
+    QVERIFY(model.exportMarkdown(mdOut, nullptr, true, false, QStringLiteral("fa")));
+    QVERIFY(QFileInfo(srtOut).size() > 0);
+    QVERIFY(QFileInfo(txtOut).size() > 0);
+    QVERIFY(QFileInfo(mdOut).size() > 0);
+
+    // 5) AI Study Prompts (all 5 presets in fa & en) + Markdown with chat & timestamps
+    StudyExportInput studyIn;
+    studyIn.classTitle = QStringLiteral("الکترونیک ۱ - جلسه ۱۰");
+    studyIn.totalDurationSec = 3665.0;
+    studyIn.segments = model.segments();
+    studyIn.chatMessages = {
+        {15.0, QStringLiteral("Sara"), QStringLiteral("ددلاین تمرین کی هست؟"), QString()},
+        {5.0, QStringLiteral("Ali"), QStringLiteral("فرمول گین چیه؟"), QString()}
+    };
+    studyIn.includeTimestamps = true;
+    studyIn.includeChat = true;
+    studyIn.language = QStringLiteral("fa");
+
+    const QString mdFull = formatStudyMarkdown(studyIn);
+    QVERIFY(mdFull.contains(QStringLiteral("# الکترونیک ۱ - جلسه ۱۰")));
+    QVERIFY(mdFull.contains(QStringLiteral("1:01:05")));
+    QVERIFY(mdFull.contains(QStringLiteral("[00:10]")));
+    QVERIFY(mdFull.contains(QStringLiteral("## چت کلاس")));
+    // Verify chronological chat sorting (Ali at 00:05 before Sara at 00:15)
+    QVERIFY(mdFull.indexOf(QStringLiteral("Ali")) < mdFull.indexOf(QStringLiteral("Sara")));
+
+    // Verify all 5 presets in Persian and English
+    for (const QString &preset : {QStringLiteral("notes"), QStringLiteral("summary"),
+                                  QStringLiteral("exam"), QStringLiteral("formulas"),
+                                  QStringLiteral("anki")}) {
+        studyIn.language = QStringLiteral("fa");
+        const QString pFa = buildAiStudyPrompt(preset, studyIn);
+        QVERIFY(pFa.contains(QStringLiteral("## متن گفتار کلاس")));
+        QVERIFY(pFa.contains(QStringLiteral("## چت کلاس")));
+
+        studyIn.language = QStringLiteral("en");
+        const QString pEn = buildAiStudyPrompt(preset, studyIn);
+        QVERIFY(pEn.contains(QStringLiteral("## Transcript")));
+        QVERIFY(pEn.contains(QStringLiteral("## Class Chat")));
+    }
+
+    // Verify toggles: disabling timestamps & chat cleanly omits both
+    studyIn.includeTimestamps = false;
+    studyIn.includeChat = false;
+    studyIn.language = QStringLiteral("fa");
+    const QString mdClean = formatStudyMarkdown(studyIn);
+    QVERIFY(!mdClean.contains(QStringLiteral("[00:10]")));
+    QVERIFY(!mdClean.contains(QStringLiteral("## چت کلاس")));
+}
+
+
+void PlayerTests::testTranscriptEngineRealNativeAudio()
+{
+    const QString modelsDir = qEnvironmentVariable("LIBRECONNECT_TINYASR_TEST_MODELS_DIR");
+    const QString testZip = qEnvironmentVariable("LIBRECONNECT_TINYASR_TEST_ZIP");
+    if (modelsDir.isEmpty() || testZip.isEmpty()) {
+        QSKIP("Set LIBRECONNECT_TINYASR_TEST_MODELS_DIR and LIBRECONNECT_TINYASR_TEST_ZIP to run native end-to-end ASR test.");
+    }
+
+    TimelineEngine timeline;
+    QSignalSpy readySpy(&timeline, &TimelineEngine::timelineReady);
+    timeline.openZip(testZip);
+    QVERIFY2(readySpy.wait(15000), qPrintable(timeline.errorMessage()));
+    QVERIFY(timeline.loaded());
+    QVERIFY(timeline.audioSegmentCount() > 0);
+
+    TinyAsrManager asrMgr;
+    QVector<TinyAsrManager::ArtifactSpec> specs;
+    specs.append({QStringLiteral("VAD"), QUrl(), QStringLiteral("silero_vad.onnx"), QByteArray(64, '0'), false});
+    specs.append({QStringLiteral("Para"), QUrl(), QStringLiteral("tinypar.tpar"), QByteArray(64, '0'), false});
+    specs.append({QStringLiteral("Model"), QUrl(), QStringLiteral("en-fa.tzf"), QByteArray(64, '0'), false});
+    asrMgr.setOverrideConfigForTest(modelsDir, specs);
+    QVERIFY(asrMgr.installed());
+
+    QTemporaryDir cacheDir;
+    QVERIFY(cacheDir.isValid());
+    TranscriptEngine engine;
+    engine.setOverrideCacheDirForTest(cacheDir.path());
+
+    QSignalSpy doneSpy(&engine, &TranscriptEngine::transcriptionCompleted);
+    QSignalSpy failSpy(&engine, &TranscriptEngine::transcriptionFailed);
+    engine.startTranscription(&timeline, &asrMgr, QStringLiteral("en-fa"));
+
+    // Wait up to 60s for native transcription of the test ZIP (or short clip)
+    QVERIFY2(doneSpy.wait(60000), qPrintable(engine.errorMessage()));
+    QCOMPARE(failSpy.count(), 0);
+    QVERIFY(engine.hasTranscript());
+    QVERIFY(engine.model()->wordCount() > 10);
+    QVERIFY(engine.realtimeFactor() > 1.0);
+    qInfo("Native C++ TinyASR E2E: %d words, %.1fx realtime, sample: %s",
+          engine.model()->wordCount(),
+          engine.realtimeFactor(),
+          qPrintable(engine.model()->fullPlainText().left(160)));
+
+    // Verify cache reload works instantly
+    TranscriptEngine reloaded;
+    reloaded.setOverrideCacheDirForTest(cacheDir.path());
+    reloaded.loadSession(&timeline, QStringLiteral("en-fa"));
+    QVERIFY(reloaded.loadedFromCache());
+    QCOMPARE(reloaded.model()->wordCount(), engine.model()->wordCount());
 }
 
 QTEST_MAIN(PlayerTests)

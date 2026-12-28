@@ -11,6 +11,7 @@ Rectangle {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
     property var deepFilterManager: null
+    property var transcriptEngine: null
     required property WebSessionManager webSession
 
     signal closed()
@@ -18,6 +19,18 @@ Rectangle {
     property string selectedPreset: "telegram" // "telegram" | "hd" | "audio"
     property int optVoiceEnhanceMode: appSettings.defaultVoiceEnhanceMode
     property bool optIncludeChat: timelineEngine.chatModel.totalCount > 0
+    property bool speechSubtitlesDirty: false
+    property bool optIncludeSpeechSubtitles: Boolean(transcriptEngine && transcriptEngine.hasTranscript && !transcriptEngine.transcribing)
+
+    Connections {
+        target: root.transcriptEngine
+        enabled: root.transcriptEngine !== null
+        function onStateChanged() {
+            if (!root.speechSubtitlesDirty && root.transcriptEngine) {
+                root.optIncludeSpeechSubtitles = root.transcriptEngine.hasTranscript && !root.transcriptEngine.transcribing
+            }
+        }
+    }
     property bool optDarkBoard: appSettings.defaultDarkBoard
     property bool optFollowPdfZoom: appSettings.defaultFollowPdfZoom
     property string customOutputPath: ""
@@ -480,6 +493,20 @@ Rectangle {
                             }
 
                             OptionToggle {
+                                visible: !root.isAudioPreset && Boolean(root.transcriptEngine && root.transcriptEngine.hasTranscript)
+                                title: qsTr("Include speech subtitles (TinyASR)")
+                                subtitle: (root.transcriptEngine && root.transcriptEngine.transcribing)
+                                          ? qsTr("Transcription is still running — exported subtitles will be partial")
+                                          : qsTr("Adds an optional Persian/English spoken subtitle track")
+                                checked: root.optIncludeSpeechSubtitles
+                                controlEnabled: !root.exporter.exporting
+                                onToggled: (v) => {
+                                    root.speechSubtitlesDirty = true
+                                    root.optIncludeSpeechSubtitles = v
+                                }
+                            }
+
+                            OptionToggle {
                                 visible: !root.isAudioPreset && !root.timelineEngine.hasScreenshare && root.timelineEngine.whiteboardEngine.hasContent
                                 title: qsTr("Follow instructor's PDF zoom and pan")
                                 subtitle: qsTr("Shows the exact region of the slides the instructor zoomed into")
@@ -718,7 +745,9 @@ Rectangle {
                                 root.optVoiceEnhanceMode,
                                 root.optIncludeChat,
                                 root.optDarkBoard,
-                                root.optFollowPdfZoom
+                                root.optFollowPdfZoom,
+                                root.optIncludeSpeechSubtitles && !root.isAudioPreset,
+                                root.transcriptEngine
                             )
                         }
                     }

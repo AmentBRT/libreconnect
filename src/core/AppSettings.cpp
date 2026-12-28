@@ -42,6 +42,13 @@ AppSettings::AppSettings(QObject *parent)
     m_deepFilterEnabled = s.value(QStringLiteral("audio/deepFilterEnabled"), false).toBool();
     m_promptMissingPdf = s.value(QStringLiteral("privacy/promptMissingPdf"), true).toBool();
     m_autoRecordLiveSessions = s.value(QStringLiteral("live/autoRecordSessions"), false).toBool();
+    const QString storedAsrModel = s.value(
+        QStringLiteral("player/tinyAsrModel"),
+        s.value(QStringLiteral("playback/tinyAsrModel"), QStringLiteral("en-fa"))).toString().trimmed().toLower();
+    m_tinyAsrModel = (storedAsrModel == QStringLiteral("fa")) ? QStringLiteral("fa") : QStringLiteral("en-fa");
+    m_showSpeechSubtitles = s.value(
+        QStringLiteral("player/showSpeechSubtitles"),
+        s.value(QStringLiteral("playback/showSpeechSubtitles"), true)).toBool();
 
     const QString normLang = normalizeLanguage(s.value(QStringLiteral("ui/language")).toString());
     if (normLang.isEmpty()) {
@@ -293,6 +300,8 @@ void AppSettings::resetToDefaults()
     const bool deepFilterChanged = (m_deepFilterEnabled != false);
     const bool promptChanged = (m_promptMissingPdf != true);
     const bool autoRecordChanged = (m_autoRecordLiveSessions != false);
+    const bool tinyAsrModelChangedFlag = (m_tinyAsrModel != QStringLiteral("en-fa"));
+    const bool speechSubsChanged = (m_showSpeechSubtitles != true);
 
     m_chatPanelVisible = true;
     m_libraryPanelVisible = false;
@@ -304,6 +313,8 @@ void AppSettings::resetToDefaults()
     m_deepFilterEnabled = false;
     m_promptMissingPdf = true;
     m_autoRecordLiveSessions = false;
+    m_tinyAsrModel = QStringLiteral("en-fa");
+    m_showSpeechSubtitles = true;
 
     QSettings s;
     s.setValue(QStringLiteral("ui/chatPanelVisible"), m_chatPanelVisible);
@@ -318,6 +329,10 @@ void AppSettings::resetToDefaults()
     s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
     s.setValue(QStringLiteral("privacy/promptMissingPdf"), m_promptMissingPdf);
     s.setValue(QStringLiteral("live/autoRecordSessions"), m_autoRecordLiveSessions);
+    s.setValue(QStringLiteral("player/tinyAsrModel"), m_tinyAsrModel);
+    s.setValue(QStringLiteral("player/showSpeechSubtitles"), m_showSpeechSubtitles);
+    s.remove(QStringLiteral("playback/tinyAsrModel"));
+    s.remove(QStringLiteral("playback/showSpeechSubtitles"));
     s.sync();
 
     if (chatChanged) {
@@ -352,6 +367,12 @@ void AppSettings::resetToDefaults()
     }
     if (autoRecordChanged) {
         emit autoRecordLiveSessionsChanged();
+    }
+    if (tinyAsrModelChangedFlag) {
+        emit tinyAsrModelChanged();
+    }
+    if (speechSubsChanged) {
+        emit showSpeechSubtitlesChanged();
     }
 }
 
@@ -565,4 +586,31 @@ void AppSettings::migrateCourseFolderMetadata(const QString &oldFolderPath, cons
     s.endGroup();
 
     s.sync();
+}
+
+void AppSettings::setTinyAsrModel(const QString &modelId)
+{
+    const QString normalized = (modelId.trimmed().toLower() == QStringLiteral("fa"))
+        ? QStringLiteral("fa")
+        : QStringLiteral("en-fa");
+    if (m_tinyAsrModel == normalized) {
+        return;
+    }
+    m_tinyAsrModel = normalized;
+    QSettings s;
+    s.setValue(QStringLiteral("player/tinyAsrModel"), m_tinyAsrModel);
+    s.sync();
+    emit tinyAsrModelChanged();
+}
+
+void AppSettings::setShowSpeechSubtitles(bool show)
+{
+    if (m_showSpeechSubtitles == show) {
+        return;
+    }
+    m_showSpeechSubtitles = show;
+    QSettings s;
+    s.setValue(QStringLiteral("player/showSpeechSubtitles"), m_showSpeechSubtitles);
+    s.sync();
+    emit showSpeechSubtitlesChanged();
 }

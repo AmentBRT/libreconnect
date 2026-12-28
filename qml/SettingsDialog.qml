@@ -10,6 +10,7 @@ Rectangle {
     required property WebSessionManager webSession
     property var translationManager: null
     property var deepFilterManager: null
+    property var tinyAsrManager: null
     property string feedbackText: ""
     property bool feedbackIsError: false
 
@@ -195,6 +196,7 @@ Rectangle {
                     SettingsPlaybackSection {
                         appSettings: root.appSettings
                         deepFilterManager: root.deepFilterManager
+                        tinyAsrManager: root.tinyAsrManager
                         onFeedbackRequested: (msg, isError) => root.showFeedback(msg, isError)
                     }
 

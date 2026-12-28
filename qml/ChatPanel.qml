@@ -7,6 +7,7 @@ Rectangle {
     id: root
 
     required property ChatModel chatModel
+    property bool showCloseButton: true
 
     signal seekToRecordingTime(double recordingSec)
     signal closeRequested()
@@ -55,6 +56,7 @@ Rectangle {
                 }
 
                 AppButton {
+                    visible: root.showCloseButton
                     compact: true
                     text: qsTr("Close")
                     onClicked: root.closeRequested()

@@ -24,6 +24,10 @@
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
+#include "TinyAsrManager.h"
+#ifdef LIBRECONNECT_HAS_TINYASR
+#include <tinyasr.h>
+#endif
 #include "DeepLinkParser.h"
 #include "FfmpegLocator.h"
 #include "FormatUtils.h"
@@ -56,6 +60,7 @@ private slots:
     void testMultiUniversityUrlAndSlugHandling();
     void testSingleInstanceGuard();
     void testFfmpegLocator();
+    void testTinyAsrManagerAndCAbi();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1282,6 +1287,125 @@ void CoreTests::testFfmpegLocator()
     QVERIFY(FfmpegLocator::queryDevicesOutput(QString()).isEmpty());
     QVERIFY(!FfmpegLocator::hasInputDevice(QString(), QStringLiteral("pulse")));
     QVERIFY(!FfmpegLocator::hasEncoder(QString(), QStringLiteral("libx264")));
+}
+
+
+void CoreTests::testTinyAsrManagerAndCAbi()
+{
+    TinyAsrManager mgr;
+#ifdef LIBRECONNECT_HAS_TINYASR
+    QVERIFY(mgr.supported());
+    QCOMPARE(mgr.apiVersion(), static_cast<int>(tinyasr_version()));
+    QVERIFY(mgr.apiVersion() >= 10);
+    QCOMPARE(tinyasr_chunk_ms(nullptr), 0u);
+    QVERIFY(tinyasr_file_progress(nullptr) < 0.0f);
+#else
+    QVERIFY(!mgr.supported());
+    QCOMPARE(mgr.apiVersion(), 0);
+#endif
+
+    QCOMPARE(TinyAsrManager::normalizeModelId(QStringLiteral("FA")), QStringLiteral("fa"));
+    QCOMPARE(TinyAsrManager::normalizeModelId(QStringLiteral("unknown")), QStringLiteral("en-fa"));
+
+    // Verify AppSettings persistence for TinyASR properties across instances & resetToDefaults
+    {
+        AppSettings settings;
+        settings.setTinyAsrModel(QStringLiteral("fa"));
+        QCOMPARE(settings.tinyAsrModel(), QStringLiteral("fa"));
+        settings.setShowSpeechSubtitles(false);
+        QCOMPARE(settings.showSpeechSubtitles(), false);
+    }
+    {
+        AppSettings reloaded;
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("fa"));
+        QCOMPARE(reloaded.showSpeechSubtitles(), false);
+        reloaded.resetToDefaults();
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("en-fa"));
+        QCOMPARE(reloaded.showSpeechSubtitles(), true);
+        reloaded.setTinyAsrModel(QStringLiteral("invalid-model"));
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("en-fa"));
+    }
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QByteArray plainPayload = QByteArrayLiteral("hello tinyasr\n");
+    const QByteArray expectedSha = QCryptographicHash::hash(plainPayload, QCryptographicHash::Sha256).toHex();
+    const QByteArray validGzip = QByteArray::fromHex(
+        "1f8b0800a4a8326b02ffcb48cdc9c95728c9ccab4c2c2ee2020070b791700e000000");
+
+    const QString srcGz = tmpDir.filePath(QStringLiteral("sample.tzf.gz"));
+    {
+        QFile f(srcGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(validGzip), static_cast<qint64>(validGzip.size()));
+    }
+
+    const QString outFile = tmpDir.filePath(QStringLiteral("out.tzf"));
+    QString err;
+    QVERIFY2(TinyAsrManager::decompressGzipFile(srcGz, outFile, &err), qPrintable(err));
+    QVERIFY(TinyAsrManager::verifyFileSha256(outFile, expectedSha));
+
+    // Multi-member concatenated gzip stream test
+    const QString multiGz = tmpDir.filePath(QStringLiteral("multi.tzf.gz"));
+    {
+        QFile f(multiGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(validGzip + validGzip), static_cast<qint64>(validGzip.size() * 2));
+    }
+    const QString multiOut = tmpDir.filePath(QStringLiteral("multi.out"));
+    const QByteArray multiSha = QCryptographicHash::hash(plainPayload + plainPayload, QCryptographicHash::Sha256).toHex();
+    QVERIFY2(TinyAsrManager::decompressGzipFile(multiGz, multiOut, &err), qPrintable(err));
+    QVERIFY(TinyAsrManager::verifyFileSha256(multiOut, multiSha));
+
+    const QString badGz = tmpDir.filePath(QStringLiteral("bad.gz"));
+    {
+        QFile f(badGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not-a-gzip");
+    }
+    QVERIFY(!TinyAsrManager::decompressGzipFile(badGz, tmpDir.filePath(QStringLiteral("bad.out")), &err));
+
+    const QString installDir = tmpDir.filePath(QStringLiteral("install"));
+    QVector<TinyAsrManager::ArtifactSpec> artifacts;
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test VAD"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("silero_vad.onnx"),
+        expectedSha,
+        true
+    });
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test Para"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("tinypar.tpar"),
+        expectedSha,
+        true
+    });
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test Model"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("en-fa.tzf"),
+        expectedSha,
+        true
+    });
+
+    mgr.setOverrideConfigForTest(installDir, artifacts);
+    QVERIFY(!mgr.installed());
+
+    QSignalSpy doneSpy(&mgr, &TinyAsrManager::installCompleted);
+    QSignalSpy failSpy(&mgr, &TinyAsrManager::installFailed);
+    mgr.install();
+    QVERIFY(doneSpy.wait(5000));
+    QCOMPARE(failSpy.count(), 0);
+    QVERIFY(mgr.installed());
+    QVERIFY(QFileInfo::exists(mgr.vadPath()));
+    QVERIFY(QFileInfo::exists(mgr.paraPath()));
+    QVERIFY(QFileInfo::exists(mgr.modelPath()));
+
+    mgr.uninstall();
+    QVERIFY(!mgr.installed());
+    QVERIFY(!QFileInfo::exists(installDir));
 }
 
 QTEST_MAIN(CoreTests)

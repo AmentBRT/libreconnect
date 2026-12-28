@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.9.2
+    VERSION 0.9.3
     DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )
@@ -150,6 +150,8 @@ qt_add_qml_module(libreconnect_lib
         src/core/AudioFilterChain.cpp
         src/core/DeepFilterManager.h
         src/core/DeepFilterManager.cpp
+        src/core/TinyAsrManager.h
+        src/core/TinyAsrManager.cpp
         src/core/FormatUtils.h
         src/core/FormatUtils.cpp
         src/core/DeepLinkParser.h
@@ -167,6 +169,12 @@ qt_add_qml_module(libreconnect_lib
         src/player/TimelineModels.h
         src/player/ChatModel.h
         src/player/ChatModel.cpp
+        src/player/TranscriptModel.h
+        src/player/TranscriptModel.cpp
+        src/player/TranscriptStudyExport.h
+        src/player/TranscriptStudyExport.cpp
+        src/player/TranscriptEngine.h
+        src/player/TranscriptEngine.cpp
         src/player/WhiteboardEngine.h
         src/player/WhiteboardEngine.cpp
         src/player/WhiteboardRenderer.h
@@ -229,6 +237,8 @@ qt_add_qml_module(libreconnect_lib
         qml/LibraryPanel.qml
         qml/PlayerView.qml
         qml/ChatPanel.qml
+        qml/TranscriptPanel.qml
+        qml/RightSidebarPanel.qml
         qml/WebProfileHost.qml
         qml/LiveClassToolbar.qml
         qml/LiveHiddenBridge.qml
@@ -298,6 +308,15 @@ if(Qt6WebSockets_FOUND)
 else()
     message(STATUS "LibreConnect: Qt6::WebSockets not found — Native Live Mode will run in Web-only fallback")
 endif()
+
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+    message(STATUS "LibreConnect: ZLIB found — using native streaming gzip decompression")
+    target_link_libraries(libreconnect_lib PUBLIC ZLIB::ZLIB)
+    target_compile_definitions(libreconnect_lib PUBLIC LIBRECONNECT_HAS_ZLIB=1)
+endif()
+
+include(cmake/TinyAsr.cmake)
 
 set(LIBRECONNECT_PLATFORM_SOURCES)
 if(WIN32)

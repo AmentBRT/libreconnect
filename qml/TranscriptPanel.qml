@@ -1,0 +1,780 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import LibreConnect
+
+Rectangle {
+    id: root
+
+    required property TranscriptEngine transcriptEngine
+    required property TinyAsrManager tinyAsrManager
+    required property TimelineEngine timelineEngine
+    required property AppSettings appSettings
+
+        property bool autoScroll: true
+    property string toastText: ""
+    property bool includeTimestampsInExport: true
+    property bool includeChatInExport: true
+    readonly property int availableChatCount: (root.timelineEngine && root.timelineEngine.chatModel)
+                                              ? root.timelineEngine.chatModel.totalCount
+                                              : 0
+
+    signal seekToRecordingTime(double recordingSec)
+
+    color: "#0f131d"
+
+    Timer {
+        id: toastTimer
+        interval: 2600
+        onTriggered: root.toastText = ""
+    }
+
+    function showToast(msg) {
+        root.toastText = msg
+        toastTimer.restart()
+    }
+
+    Connections {
+        target: root.transcriptEngine.model
+        function onSearchQueryChanged() {
+            if (searchField.text.trim() !== root.transcriptEngine.model.searchQuery) {
+                searchField.text = root.transcriptEngine.model.searchQuery
+            }
+        }
+    }
+
+    FileDialog {
+        id: srtSaveDialog
+        title: qsTr("Export Speech Subtitles (.srt)")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("SubRip Subtitles (*.srt)")]
+        onAccepted: {
+            const ok = root.transcriptEngine.model.exportSrt(
+                selectedFile.toString(),
+                root.timelineEngine ? root.timelineEngine.totalDuration : 0.0
+            )
+            root.showToast(ok ? qsTr("SRT subtitles saved.") : qsTr("Failed to save SRT file."))
+        }
+    }
+
+    FileDialog {
+        id: txtSaveDialog
+        title: qsTr("Export Transcript Text (.txt)")
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("Plain Text (*.txt)")]
+        onAccepted: {
+            const ok = root.transcriptEngine.model.exportPlainText(selectedFile.toString())
+            root.showToast(ok ? qsTr("Transcript text saved.") : qsTr("Failed to save text file."))
+        }
+    }
+
+    FileDialog {
+        id: mdSaveDialog
+        title: qsTr("Export Study Pack (.md)")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["Markdown (*.md)"]
+        onAccepted: {
+            const ok = root.transcriptEngine.model.exportMarkdown(
+                selectedFile.toString(),
+                root.timelineEngine,
+                root.includeTimestampsInExport,
+                root.includeChatInExport && root.availableChatCount > 0,
+                root.appSettings ? root.appSettings.uiLanguage : "fa"
+            )
+            root.showToast(ok ? qsTr("Markdown study pack saved.") : qsTr("Failed to save Markdown file."))
+        }
+    }
+
+    Connections {
+        target: root.transcriptEngine.model
+        function onActiveIndexChanged() {
+            if (root.autoScroll && root.transcriptEngine.model.activeIndex >= 0) {
+                transcriptList.positionViewAtIndex(root.transcriptEngine.model.activeIndex, ListView.Contain)
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // Header bar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 46
+            color: "#131926"
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Label {
+                    text: qsTr("Transcript")
+                    font.bold: true
+                    font.pixelSize: 14
+                    color: "#f8fafc"
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    visible: root.transcriptEngine.hasTranscript
+                    radius: 10
+                    color: "#1b2436"
+                    implicitWidth: wordCountLabel.implicitWidth + 14
+                    implicitHeight: 22
+
+                    Label {
+                        id: wordCountLabel
+                        anchors.centerIn: parent
+                        text: qsTr("%1 words").arg(root.transcriptEngine.model.wordCount)
+                        color: "#93c5fd"
+                        font.pixelSize: 11
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    visible: root.transcriptEngine.hasTranscript
+                    text: root.appSettings.showSpeechSubtitles ? qsTr("CC On") : qsTr("CC Off")
+                    primary: root.appSettings.showSpeechSubtitles
+                    onClicked: root.appSettings.showSpeechSubtitles = !root.appSettings.showSpeechSubtitles
+                }
+            }
+        }
+
+        // Divider
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: "#1e293b"
+        }
+
+        // Search bar (visible when transcript exists)
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            visible: root.transcriptEngine.hasTranscript
+            color: "#111725"
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 6
+
+                TextField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("Search transcript...")
+                    font.pixelSize: 12
+                    color: "#f1f5f9"
+                    placeholderTextColor: "#64748b"
+                    onTextChanged: root.transcriptEngine.model.searchQuery = text
+                }
+
+                AppButton {
+                    compact: true
+                    visible: searchField.text.length > 0
+                    text: qsTr("Clear")
+                    onClicked: {
+                        searchField.text = ""
+                        root.transcriptEngine.model.searchQuery = ""
+                    }
+                }
+            }
+        }
+
+        // Main content area
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            // State 1: Unsupported build (compiled without Rust/TinyASR)
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                visible: !root.tinyAsrManager.supported
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Offline transcription is not enabled in this build.")
+                    color: "#94a3b8"
+                    font.pixelSize: 13
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            // State 2: Supported, model not downloaded yet (or downloading)
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                visible: root.tinyAsrManager.supported && !root.tinyAsrManager.installed && !root.transcriptEngine.hasTranscript
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Offline Speech-to-Text (TinyASR)")
+                    color: "#f8fafc"
+                    font.bold: true
+                    font.pixelSize: 14
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.appSettings.tinyAsrModel === "fa"
+                          ? qsTr("Download the ~38 MB on-device Persian-only model once to generate searchable transcripts and SRT subtitles completely offline.")
+                          : qsTr("Download the ~33 MB on-device Persian + English model once to generate searchable transcripts and SRT subtitles completely offline.")
+                    color: "#94a3b8"
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 8
+
+                    AppButton {
+                        compact: true
+                        primary: true
+                        visible: !root.tinyAsrManager.downloading
+                        text: root.appSettings.tinyAsrModel === "fa"
+                              ? qsTr("Download Model (~38 MB)")
+                              : qsTr("Download Model (~33 MB)")
+                        onClicked: root.tinyAsrManager.install(root.appSettings.tinyAsrModel)
+                    }
+
+                    AppButton {
+                        compact: true
+                        visible: root.tinyAsrManager.downloading
+                        text: qsTr("Cancel")
+                        onClicked: root.tinyAsrManager.cancelInstall()
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.tinyAsrManager.downloading
+                    spacing: 4
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.tinyAsrManager.statusText
+                        color: "#93c5fd"
+                        font.pixelSize: 11
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 6
+                        LayoutMirroring.enabled: false
+                        LayoutMirroring.childrenInherit: false
+                        radius: 3
+                        color: "#1e293b"
+
+                        Rectangle {
+                            width: parent.width * Math.max(0.02, Math.min(1.0, root.tinyAsrManager.progress))
+                            height: parent.height
+                            radius: 3
+                            color: "#3b82f6"
+                        }
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.tinyAsrManager.errorMessage !== ""
+                    text: root.tinyAsrManager.errorMessage
+                    color: "#fca5a5"
+                    font.pixelSize: 11
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            // State 3: Model installed, no transcript yet, not transcribing
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                visible: root.tinyAsrManager.supported
+                         && root.tinyAsrManager.installed
+                         && !root.transcriptEngine.hasTranscript
+                         && !root.transcriptEngine.transcribing
+                spacing: 10
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.timelineEngine.loaded
+                          ? qsTr("Generate an offline searchable transcript and live subtitles for this class.")
+                          : qsTr("Open a class ZIP archive first to generate a transcript.")
+                    color: "#94a3b8"
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+
+                AppButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    primary: true
+                    enabled: root.timelineEngine.loaded && root.timelineEngine.audioSegmentCount > 0
+                    text: qsTr("Transcribe Class")
+                    onClicked: root.transcriptEngine.startTranscription(
+                        root.timelineEngine,
+                        root.tinyAsrManager,
+                        root.appSettings.tinyAsrModel
+                    )
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: root.transcriptEngine.errorMessage !== ""
+                    text: root.transcriptEngine.errorMessage
+                    color: "#fca5a5"
+                    font.pixelSize: 11
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+            }
+
+            // State 4: Transcript list (also streams live words while transcribing)
+            ListView {
+                id: transcriptList
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 8
+                clip: true
+                visible: root.transcriptEngine.hasTranscript
+                model: root.transcriptEngine.model
+
+                delegate: Rectangle {
+                    id: segCard
+
+                    required property int index
+                    required property double startSec
+                    required property double endSec
+                    required property string timestampText
+                    required property string text
+                    required property bool paragraphStart
+                    required property bool isActive
+
+                    width: ListView.view ? ListView.view.width : 240
+                    implicitHeight: segCol.implicitHeight + (segCard.paragraphStart && segCard.index > 0 ? 22 : 16)
+                    radius: 8
+                    color: segCard.isActive ? "#1d2d4a" : (segMouse.containsMouse ? "#172033" : "#131926")
+                    border.width: segCard.isActive ? 1 : 0
+                    border.color: "#3b82f6"
+
+                    MouseArea {
+                        id: segMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.seekToRecordingTime(segCard.startSec)
+                    }
+
+                    ColumnLayout {
+                        id: segCol
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.bottomMargin: 8
+                        anchors.topMargin: (segCard.paragraphStart && segCard.index > 0) ? 14 : 8
+                        spacing: 4
+
+                        Label {
+                            text: segCard.timestampText
+                            color: segCard.isActive ? "#60a5fa" : "#64748b"
+                            font.pixelSize: 11
+                            font.bold: segCard.isActive
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: segCard.text
+                            textFormat: Text.PlainText
+                            color: segCard.isActive ? "#f8fafc" : "#cbd5e1"
+                            font.pixelSize: 13
+                            lineHeight: 1.45
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+            }
+
+            // Empty search result placeholder
+            ColumnLayout {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                visible: root.transcriptEngine.hasTranscript
+                         && transcriptList.count === 0
+                         && searchField.text.trim().length > 0
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("No matches found for \"%1\"").arg(searchField.text.trim())
+                    color: "#94a3b8"
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                }
+
+                AppButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    compact: true
+                    text: qsTr("Clear")
+                    onClicked: {
+                        searchField.text = ""
+                        root.transcriptEngine.model.searchQuery = ""
+                    }
+                }
+            }
+        }
+
+        // Live transcription progress footer
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: progCol.implicitHeight + 16
+            visible: root.transcriptEngine.transcribing
+            color: "#131926"
+
+            ColumnLayout {
+                id: progCol
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.transcriptEngine.realtimeFactor > 0.1
+                              ? qsTr("%1 (%2x)").arg(root.transcriptEngine.statusText)
+                                                .arg(root.transcriptEngine.realtimeFactor.toFixed(1))
+                              : root.transcriptEngine.statusText
+                        color: "#93c5fd"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    AppButton {
+                        compact: true
+                        text: qsTr("Cancel")
+                        onClicked: root.transcriptEngine.cancel()
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 6
+                    LayoutMirroring.enabled: false
+                    LayoutMirroring.childrenInherit: false
+                    radius: 3
+                    color: "#1e293b"
+
+                    Rectangle {
+                        width: parent.width * Math.max(0.02, Math.min(1.0, root.transcriptEngine.progress))
+                        height: parent.height
+                        radius: 3
+                        color: "#3b82f6"
+                    }
+                }
+            }
+        }
+
+        // Bottom actions bar (when transcript is ready)
+        Rectangle {
+            id: bottomBar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            visible: root.transcriptEngine.hasTranscript && !root.transcriptEngine.transcribing
+            color: "#131926"
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 6
+
+                AppButton {
+                    id: aiMenuBtn
+                    compact: true
+                    primary: true
+                    text: qsTr("Copy for AI ▾")
+                    onClicked: {
+                        if (aiPromptPopup.opened) {
+                            aiPromptPopup.close()
+                        } else {
+                            exportMenuPopup.close()
+                            aiPromptPopup.open()
+                        }
+                    }
+
+                    Popup {
+                        id: aiPromptPopup
+                        width: Math.max(220, Math.min(root.width - 16, 290))
+                        x: root.LayoutMirroring.enabled ? (aiMenuBtn.width - width) : 0
+                        y: -(implicitHeight + 6)
+                        padding: 8
+                        modal: false
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            radius: 10
+                            color: "#0f172a"
+                            border.width: 1
+                            border.color: "#334155"
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 4
+
+                            // Context options
+                            CheckBox {
+                                Layout.fillWidth: true
+                                checked: root.includeTimestampsInExport
+                                onToggled: root.includeTimestampsInExport = checked
+                                text: qsTr("Include timestamps [MM:SS]")
+                                font.pixelSize: 11
+                                palette.windowText: "#cbd5e1"
+                            }
+
+                            CheckBox {
+                                Layout.fillWidth: true
+                                enabled: root.availableChatCount > 0
+                                checked: root.includeChatInExport && root.availableChatCount > 0
+                                onToggled: root.includeChatInExport = checked
+                                text: root.availableChatCount > 0
+                                      ? qsTr("Include class chat (%1)").arg(root.availableChatCount)
+                                      : qsTr("Include class chat (none)")
+                                font.pixelSize: 11
+                                palette.windowText: enabled ? "#cbd5e1" : "#64748b"
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                color: "#1e293b"
+                            }
+
+                            Repeater {
+                                model: [
+                                    {
+                                        presetId: "notes",
+                                        title: qsTr("Structured Lecture Notes"),
+                                        subtitle: qsTr("Clean headings, LaTeX equations & fixed terms")
+                                    },
+                                    {
+                                        presetId: "summary",
+                                        title: qsTr("Quick Summary & Timeline"),
+                                        subtitle: qsTr("1-page overview + timestamped topic map")
+                                    },
+                                    {
+                                        presetId: "exam",
+                                        title: qsTr("Exam Hints & Practice Questions"),
+                                        subtitle: qsTr("Emphasized traps + conceptual & problem Q&A")
+                                    },
+                                    {
+                                        presetId: "formulas",
+                                        title: qsTr("Formula Sheet & Glossary"),
+                                        subtitle: qsTr("Equations, units & bilingual terminology")
+                                    },
+                                    {
+                                        presetId: "anki",
+                                        title: qsTr("Anki Flashcards (TSV)"),
+                                        subtitle: qsTr("Ready-to-import active recall cards")
+                                    }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: presetRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: presetCol.implicitHeight + 10
+                                    radius: 6
+                                    color: presetMouse.containsMouse ? "#1e293b" : "transparent"
+
+                                    MouseArea {
+                                        id: presetMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const ok = root.transcriptEngine.model.copyAiPrompt(
+                                                presetRow.modelData.presetId,
+                                                root.timelineEngine,
+                                                root.includeTimestampsInExport,
+                                                root.includeChatInExport && root.availableChatCount > 0,
+                                                root.appSettings ? root.appSettings.uiLanguage : "fa"
+                                            )
+                                            aiPromptPopup.close()
+                                            if (ok) {
+                                                root.showToast(qsTr("AI prompt + transcript copied."))
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        id: presetCol
+                                        anchors.fill: parent
+                                        anchors.margins: 5
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: presetRow.modelData.title
+                                            color: "#f8fafc"
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: presetRow.modelData.subtitle
+                                            color: "#94a3b8"
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                color: "#1e293b"
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Copy plain text only")
+                                onClicked: {
+                                    aiPromptPopup.close()
+                                    if (root.transcriptEngine.model.copyToClipboard(root.transcriptEngine.model.fullPlainText())) {
+                                        root.showToast(qsTr("Transcript copied to clipboard."))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppButton {
+                    id: exportMenuBtn
+                    compact: true
+                    text: qsTr("Export ▾")
+                    onClicked: {
+                        if (exportMenuPopup.opened) {
+                            exportMenuPopup.close()
+                        } else {
+                            aiPromptPopup.close()
+                            exportMenuPopup.open()
+                        }
+                    }
+
+                    Popup {
+                        id: exportMenuPopup
+                        width: Math.max(185, Math.min(root.width - 16, 225))
+                        x: root.LayoutMirroring.enabled ? (exportMenuBtn.width - width) : 0
+                        y: -(implicitHeight + 6)
+                        padding: 6
+                        modal: false
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            radius: 10
+                            color: "#0f172a"
+                            border.width: 1
+                            border.color: "#334155"
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 4
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Markdown Study Pack (.md)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    mdSaveDialog.open()
+                                }
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Subtitles (.srt)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    srtSaveDialog.open()
+                                }
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Plain Text (.txt)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    txtSaveDialog.open()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                AppButton {
+                    compact: true
+                    visible: root.tinyAsrManager.supported && root.tinyAsrManager.installed
+                    text: qsTr("Re-run")
+                    onClicked: {
+                        root.transcriptEngine.clearCacheForSession(root.timelineEngine, root.appSettings.tinyAsrModel)
+                        root.transcriptEngine.startTranscription(
+                            root.timelineEngine,
+                            root.tinyAsrManager,
+                            root.appSettings.tinyAsrModel
+                        )
+                    }
+                }
+            }
+        }
+
+        // Inline toast banner
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            visible: root.toastText !== ""
+            color: "#1e3a5f"
+
+            Label {
+                anchors.centerIn: parent
+                text: root.toastText
+                color: "#e0f2fe"
+                font.pixelSize: 11
+            }
+        }
+    }
+}

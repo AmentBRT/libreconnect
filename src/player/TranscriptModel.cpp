@@ -1,0 +1,561 @@
+#include "TranscriptModel.h"
+#include "TimelineEngine.h"
+#include "TranscriptStudyExport.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QSaveFile>
+#include <QStringConverter>
+#include <QTextStream>
+#include <QUrl>
+
+#include <algorithm>
+#include <cmath>
+
+TranscriptModel::TranscriptModel(QObject *parent)
+    : QAbstractListModel(parent)
+{
+}
+
+int TranscriptModel::rowCount(const QModelIndex &parent) const
+{
+    if (parent.isValid()) {
+        return 0;
+    }
+    return static_cast<int>(m_filteredIndices.size());
+}
+
+QVariant TranscriptModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_filteredIndices.size())) {
+        return {};
+    }
+
+    const int rawIdx = m_filteredIndices.at(index.row());
+    const LibreConnect::TranscriptSegment &seg = m_segments.at(rawIdx);
+
+    switch (role) {
+    case StartSecRole:
+        return seg.startSec;
+    case EndSecRole:
+        return seg.endSec;
+    case TimestampTextRole:
+        return formatTimestamp(seg.startSec);
+    case TextRole:
+        return seg.text;
+    case ParagraphStartRole:
+        return seg.paragraphStart;
+    case IsActiveRole:
+        return index.row() == m_activeIndex;
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> TranscriptModel::roleNames() const
+{
+    return {
+        {StartSecRole, "startSec"},
+        {EndSecRole, "endSec"},
+        {TimestampTextRole, "timestampText"},
+        {TextRole, "text"},
+        {ParagraphStartRole, "paragraphStart"},
+        {IsActiveRole, "isActive"}
+    };
+}
+
+void TranscriptModel::setSearchQuery(const QString &query)
+{
+    const QString trimmed = query.trimmed();
+    if (m_searchQuery == trimmed) {
+        return;
+    }
+    m_searchQuery = trimmed;
+    emit searchQueryChanged();
+    rebuildFilter();
+    recomputeActiveState();
+}
+
+void TranscriptModel::clear()
+{
+    if (m_words.isEmpty() && m_segments.isEmpty() && m_filteredIndices.isEmpty()) {
+        return;
+    }
+    beginResetModel();
+    m_words.clear();
+    m_segments.clear();
+    m_subtitleCues.clear();
+    m_filteredIndices.clear();
+    m_activeSegmentRawIndex = -1;
+    m_activeIndex = -1;
+    endResetModel();
+
+    if (!m_activeSubtitleText.isEmpty()) {
+        m_activeSubtitleText.clear();
+        emit activeSubtitleTextChanged();
+    }
+    emit activeIndexChanged();
+    emit countChanged();
+}
+
+void TranscriptModel::setWords(const QVector<LibreConnect::TranscriptWord> &words)
+{
+    m_words = words;
+    std::stable_sort(m_words.begin(), m_words.end(),
+                     [](const LibreConnect::TranscriptWord &a, const LibreConnect::TranscriptWord &b) {
+                         const double sa = (std::isfinite(a.startSec) && a.startSec >= 0.0) ? a.startSec : 0.0;
+                         const double sb = (std::isfinite(b.startSec) && b.startSec >= 0.0) ? b.startSec : 0.0;
+                         if (sa != sb) {
+                             return sa < sb;
+                         }
+                         const double ea = (std::isfinite(a.endSec) && a.endSec >= sa) ? a.endSec : sa;
+                         const double eb = (std::isfinite(b.endSec) && b.endSec >= sb) ? b.endSec : sb;
+                         return ea < eb;
+                     });
+    rebuildSegmentsAndCues();
+}
+
+void TranscriptModel::appendWords(const QVector<LibreConnect::TranscriptWord> &words)
+{
+    if (words.isEmpty()) {
+        return;
+    }
+
+    bool monotonic = true;
+    double prevStart = m_words.isEmpty() ? -1.0 : m_words.constLast().startSec;
+    for (const LibreConnect::TranscriptWord &w : words) {
+        const double s = (std::isfinite(w.startSec) && w.startSec >= 0.0) ? w.startSec : 0.0;
+        if (s < prevStart) {
+            monotonic = false;
+            break;
+        }
+        prevStart = s;
+    }
+
+    m_words.append(words);
+    if (!monotonic) {
+        std::stable_sort(m_words.begin(), m_words.end(),
+                         [](const LibreConnect::TranscriptWord &a, const LibreConnect::TranscriptWord &b) {
+                             const double sa = (std::isfinite(a.startSec) && a.startSec >= 0.0) ? a.startSec : 0.0;
+                             const double sb = (std::isfinite(b.startSec) && b.startSec >= 0.0) ? b.startSec : 0.0;
+                             if (sa != sb) {
+                                 return sa < sb;
+                             }
+                             const double ea = (std::isfinite(a.endSec) && a.endSec >= sa) ? a.endSec : sa;
+                             const double eb = (std::isfinite(b.endSec) && b.endSec >= sb) ? b.endSec : sb;
+                             return ea < eb;
+                         });
+        rebuildSegmentsAndCues();
+        return;
+    }
+
+    // Fast path when no search filter is active: update/insert rows incrementally to preserve ListView scroll.
+    const QVector<LibreConnect::TranscriptSegment> nextSegments = LibreConnect::groupWordsIntoSegments(m_words);
+    const int oldSegCount = static_cast<int>(m_segments.size());
+    const int newSegCount = static_cast<int>(nextSegments.size());
+    if (m_searchQuery.isEmpty() && oldSegCount > 0 && newSegCount >= oldSegCount) {
+        bool prefixUnchanged = true;
+        for (int i = 0; i < oldSegCount - 1; ++i) {
+            if (m_segments.at(i).text != nextSegments.at(i).text
+                || m_segments.at(i).startSec != nextSegments.at(i).startSec) {
+                prefixUnchanged = false;
+                break;
+            }
+        }
+        if (prefixUnchanged) {
+            const bool tailModified = (m_segments.at(oldSegCount - 1).text != nextSegments.at(oldSegCount - 1).text
+                                       || m_segments.at(oldSegCount - 1).endSec != nextSegments.at(oldSegCount - 1).endSec);
+            if (newSegCount > oldSegCount) {
+                beginInsertRows(QModelIndex(), oldSegCount, newSegCount - 1);
+                m_segments = nextSegments;
+                m_filteredIndices.reserve(newSegCount);
+                for (int i = oldSegCount; i < newSegCount; ++i) {
+                    m_filteredIndices.append(i);
+                }
+                endInsertRows();
+            } else {
+                m_segments = nextSegments;
+            }
+            if (tailModified) {
+                const QModelIndex tailIdx = index(oldSegCount - 1);
+                emit dataChanged(tailIdx, tailIdx, {EndSecRole, TextRole});
+            }
+
+            m_subtitleCues.clear();
+            SubtitleCue cue;
+            bool hasCue = false;
+            double lastEnd = 0.0;
+            auto flushCue = [&]() {
+                if (!hasCue) return;
+                cue.text = cue.text.trimmed();
+                if (!cue.text.isEmpty()) {
+                    if (cue.endSec <= cue.startSec) cue.endSec = cue.startSec + 0.4;
+                    m_subtitleCues.append(std::move(cue));
+                }
+                cue = SubtitleCue{};
+                hasCue = false;
+            };
+            for (const LibreConnect::TranscriptWord &w : m_words) {
+                const QString tok = w.text.trimmed();
+                if (tok.isEmpty()) continue;
+                const double s = (std::isfinite(w.startSec) && w.startSec >= 0.0) ? w.startSec : 0.0;
+                const double e = (std::isfinite(w.endSec) && w.endSec >= s) ? w.endSec : (s + 0.25);
+                if (hasCue && (w.paragraphBreak || (s - lastEnd) >= 1.0 || (e - cue.startSec) >= 5.5
+                               || (cue.text.size() + tok.size() + 1) > 84)) {
+                    flushCue();
+                }
+                if (!hasCue) {
+                    cue.startSec = s; cue.endSec = e; cue.text = tok; hasCue = true;
+                } else {
+                    cue.text.append(QLatin1Char(' ')); cue.text.append(tok); cue.endSec = (std::max)(cue.endSec, e);
+                }
+                lastEnd = e;
+                const QChar lastCh = tok.at(tok.size() - 1);
+                if ((lastCh == QLatin1Char('.') || lastCh == QLatin1Char('?') || lastCh == QLatin1Char('!')
+                     || lastCh == QChar(0x061F) || lastCh == QChar(0x061B)) && cue.text.size() >= 24) {
+                    flushCue();
+                }
+            }
+            flushCue();
+
+            recomputeActiveState();
+            emit countChanged();
+            return;
+        }
+    }
+
+    rebuildSegmentsAndCues();
+}
+
+void TranscriptModel::rebuildSegmentsAndCues()
+{
+    m_segments = LibreConnect::groupWordsIntoSegments(m_words);
+
+    // Build compact 1-2 line subtitle cues from words for the floating player overlay.
+    m_subtitleCues.clear();
+    SubtitleCue cue;
+    bool hasCue = false;
+    double lastEnd = 0.0;
+    auto flushCue = [&]() {
+        if (!hasCue) {
+            return;
+        }
+        cue.text = cue.text.trimmed();
+        if (!cue.text.isEmpty()) {
+            if (cue.endSec <= cue.startSec) {
+                cue.endSec = cue.startSec + 0.4;
+            }
+            m_subtitleCues.append(std::move(cue));
+        }
+        cue = SubtitleCue{};
+        hasCue = false;
+    };
+
+    for (const LibreConnect::TranscriptWord &w : m_words) {
+        const QString tok = w.text.trimmed();
+        if (tok.isEmpty()) {
+            continue;
+        }
+        const double s = (std::isfinite(w.startSec) && w.startSec >= 0.0) ? w.startSec : 0.0;
+        const double e = (std::isfinite(w.endSec) && w.endSec >= s) ? w.endSec : (s + 0.25);
+
+        if (hasCue) {
+            const bool breakNow = w.paragraphBreak
+                || (s - lastEnd) >= 1.0
+                || (e - cue.startSec) >= 5.5
+                || (cue.text.size() + tok.size() + 1) > 84;
+            if (breakNow) {
+                flushCue();
+            }
+        }
+        if (!hasCue) {
+            cue.startSec = s;
+            cue.endSec = e;
+            cue.text = tok;
+            hasCue = true;
+        } else {
+            cue.text.append(QLatin1Char(' '));
+            cue.text.append(tok);
+            cue.endSec = (std::max)(cue.endSec, e);
+        }
+        lastEnd = e;
+
+        const QChar lastCh = tok.at(tok.size() - 1);
+        if ((lastCh == QLatin1Char('.') || lastCh == QLatin1Char('?') || lastCh == QLatin1Char('!')
+             || lastCh == QChar(0x061F) || lastCh == QChar(0x061B))
+            && cue.text.size() >= 24) {
+            flushCue();
+        }
+    }
+    flushCue();
+
+    rebuildFilter();
+    recomputeActiveState();
+    emit countChanged();
+}
+
+void TranscriptModel::rebuildFilter()
+{
+    beginResetModel();
+    m_filteredIndices.clear();
+    m_filteredIndices.reserve(m_segments.size());
+
+    if (m_searchQuery.isEmpty()) {
+        for (int i = 0; i < static_cast<int>(m_segments.size()); ++i) {
+            m_filteredIndices.append(i);
+        }
+    } else {
+        for (int i = 0; i < static_cast<int>(m_segments.size()); ++i) {
+            if (m_segments.at(i).text.contains(m_searchQuery, Qt::CaseInsensitive)) {
+                m_filteredIndices.append(i);
+            }
+        }
+    }
+    endResetModel();
+}
+
+void TranscriptModel::updatePosition(double positionSec)
+{
+    if (!std::isfinite(positionSec) || positionSec < 0.0) {
+        positionSec = -1.0;
+    }
+    m_currentPositionSec = positionSec;
+    recomputeActiveState();
+}
+
+void TranscriptModel::recomputeActiveState()
+{
+    // 1) Find active segment using binary search on startSec.
+    int newRawIdx = -1;
+    if (m_currentPositionSec >= 0.0 && !m_segments.isEmpty()) {
+        auto it = std::upper_bound(
+            m_segments.cbegin(),
+            m_segments.cend(),
+            m_currentPositionSec,
+            [](double pos, const LibreConnect::TranscriptSegment &seg) {
+                return pos < seg.startSec;
+            });
+        if (it != m_segments.cbegin()) {
+            const int candidate = static_cast<int>(std::distance(m_segments.cbegin(), it) - 1);
+            if (m_currentPositionSec <= m_segments.at(candidate).endSec + 1.5) {
+                newRawIdx = candidate;
+            }
+        }
+    }
+
+    int newFilteredIdx = -1;
+    if (newRawIdx >= 0) {
+        auto fit = std::lower_bound(m_filteredIndices.cbegin(), m_filteredIndices.cend(), newRawIdx);
+        if (fit != m_filteredIndices.cend() && *fit == newRawIdx) {
+            newFilteredIdx = static_cast<int>(std::distance(m_filteredIndices.cbegin(), fit));
+        }
+    }
+
+    m_activeSegmentRawIndex = newRawIdx;
+    if (newFilteredIdx != m_activeIndex) {
+        const int oldIdx = m_activeIndex;
+        m_activeIndex = newFilteredIdx;
+        if (oldIdx >= 0 && oldIdx < static_cast<int>(m_filteredIndices.size())) {
+            const QModelIndex mi = index(oldIdx);
+            emit dataChanged(mi, mi, {IsActiveRole});
+        }
+        if (m_activeIndex >= 0 && m_activeIndex < static_cast<int>(m_filteredIndices.size())) {
+            const QModelIndex mi = index(m_activeIndex);
+            emit dataChanged(mi, mi, {IsActiveRole});
+        }
+        emit activeIndexChanged();
+    }
+
+    // 2) Find active subtitle cue using binary search.
+    QString newSubText;
+    if (m_currentPositionSec >= 0.0 && !m_subtitleCues.isEmpty()) {
+        auto it = std::upper_bound(
+            m_subtitleCues.cbegin(),
+            m_subtitleCues.cend(),
+            m_currentPositionSec,
+            [](double pos, const SubtitleCue &c) {
+                return pos < c.startSec;
+            });
+        if (it != m_subtitleCues.cbegin()) {
+            const SubtitleCue &c = *(it - 1);
+            if (m_currentPositionSec <= c.endSec + 0.35) {
+                newSubText = c.text;
+            }
+        }
+    }
+
+    if (newSubText != m_activeSubtitleText) {
+        m_activeSubtitleText = newSubText;
+        emit activeSubtitleTextChanged();
+    }
+}
+
+QString TranscriptModel::fullPlainText() const
+{
+    if (m_segments.isEmpty()) {
+        return {};
+    }
+    QString out;
+    for (qsizetype i = 0; i < m_segments.size(); ++i) {
+        const LibreConnect::TranscriptSegment &seg = m_segments.at(i);
+        if (i > 0) {
+            out.append(seg.paragraphStart ? QStringLiteral("\n\n") : QStringLiteral(" "));
+        }
+        out.append(seg.text);
+    }
+    return out;
+}
+
+bool TranscriptModel::exportSrt(const QString &pathOrUrl, double totalDuration) const
+{
+    const QString localPath = toLocalFilePath(pathOrUrl);
+    if (localPath.isEmpty() || m_words.isEmpty()) {
+        return false;
+    }
+    return LibreConnect::writeSpeechSrtFile(m_words, totalDuration, localPath);
+}
+
+bool TranscriptModel::exportPlainText(const QString &pathOrUrl) const
+{
+    const QString localPath = toLocalFilePath(pathOrUrl);
+    const QString text = fullPlainText();
+    if (localPath.isEmpty() || text.isEmpty()) {
+        return false;
+    }
+
+    QSaveFile file(localPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+    QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
+    out << text << '\n';
+    out.flush();
+    if (out.status() != QTextStream::Ok) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+QString TranscriptModel::formatTimestamp(double sec)
+{
+    const qint64 totalSec = (std::isfinite(sec) && sec > 0.0) ? static_cast<qint64>(std::floor(sec)) : 0;
+    const qint64 h = totalSec / 3600;
+    const qint64 m = (totalSec / 60) % 60;
+    const qint64 s = totalSec % 60;
+    if (h > 0) {
+        return QStringLiteral("%1:%2:%3")
+            .arg(h)
+            .arg(m, 2, 10, QLatin1Char('0'))
+            .arg(s, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2")
+        .arg(m, 2, 10, QLatin1Char('0'))
+        .arg(s, 2, 10, QLatin1Char('0'));
+}
+
+QString TranscriptModel::toLocalFilePath(const QString &pathOrUrl)
+{
+    const QString trimmed = pathOrUrl.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    if (trimmed.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+        return QUrl(trimmed).toLocalFile();
+    }
+    return trimmed;
+}
+
+bool TranscriptModel::copyToClipboard(const QString &text) const
+{
+    if (text.isEmpty()) {
+        return false;
+    }
+    QClipboard *cb = QGuiApplication::clipboard();
+    if (!cb) {
+        return false;
+    }
+    cb->setText(text, QClipboard::Clipboard);
+    return true;
+}
+
+QString TranscriptModel::formatStudyMarkdown(TimelineEngine *timeline,
+                                             bool includeTimestamps,
+                                             bool includeChat,
+                                             const QString &language) const
+{
+    LibreConnect::StudyExportInput input;
+    input.segments = m_segments;
+    input.includeTimestamps = includeTimestamps;
+    input.includeChat = includeChat;
+    input.language = language;
+    if (timeline) {
+        input.classTitle = timeline->archiveName();
+        input.totalDurationSec = timeline->totalDuration();
+        if (includeChat && timeline->chatModel()) {
+            input.chatMessages = timeline->chatModel()->messages();
+        }
+    }
+    return LibreConnect::formatStudyMarkdown(input);
+}
+
+bool TranscriptModel::exportMarkdown(const QString &pathOrUrl,
+                                     TimelineEngine *timeline,
+                                     bool includeTimestamps,
+                                     bool includeChat,
+                                     const QString &language) const
+{
+    const QString localPath = toLocalFilePath(pathOrUrl);
+    if (localPath.isEmpty()) {
+        return false;
+    }
+    const QString content = formatStudyMarkdown(timeline, includeTimestamps, includeChat, language);
+    if (content.isEmpty()) {
+        return false;
+    }
+    QSaveFile file(localPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+    QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
+    out << content;
+    out.flush();
+    if (out.status() != QTextStream::Ok) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+QString TranscriptModel::buildAiPrompt(const QString &presetId,
+                                       TimelineEngine *timeline,
+                                       bool includeTimestamps,
+                                       bool includeChat,
+                                       const QString &language) const
+{
+    LibreConnect::StudyExportInput input;
+    input.segments = m_segments;
+    input.includeTimestamps = includeTimestamps;
+    input.includeChat = includeChat;
+    input.language = language;
+    if (timeline) {
+        input.classTitle = timeline->archiveName();
+        input.totalDurationSec = timeline->totalDuration();
+        if (includeChat && timeline->chatModel()) {
+            input.chatMessages = timeline->chatModel()->messages();
+        }
+    }
+    return LibreConnect::buildAiStudyPrompt(presetId, input);
+}
+
+bool TranscriptModel::copyAiPrompt(const QString &presetId,
+                                   TimelineEngine *timeline,
+                                   bool includeTimestamps,
+                                   bool includeChat,
+                                   const QString &language) const
+{
+    const QString prompt = buildAiPrompt(presetId, timeline, includeTimestamps, includeChat, language);
+    return copyToClipboard(prompt);
+}

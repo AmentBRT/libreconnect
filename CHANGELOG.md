@@ -6,6 +6,18 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-28
+
+### Added
+
+- **Offline Persian & English speech-to-text via TinyASR:** Integrated `dkaraush/tinyasr` (Rust C ABI static library) with on-demand model download (`TinyAsrManager`: bilingual `en-fa` and dedicated `fa` models plus Silero VAD and punctuation), native zlib streaming gzip decompression, and a dedicated `TranscriptEngine` + `TranscriptModel` worker pipeline.
+- **Transcript sidebar, live subtitles & dual-track MP4 export:** Added `RightSidebarPanel` (Chat + Transcript tabs), `TranscriptPanel` with search, click-to-seek, and active-segment tracking, live subtitle overlay on the player canvas, standalone speech `.srt` export, and dual-track (`Chat` + `Speech`) MP4 subtitle muxing.
+- **Copy for AI study prompts & Markdown Study Pack export:** Added `TranscriptStudyExport` and an interactive **Copy for AI** menu with 5 bilingual Persian/English study presets (Structured Lecture Notes, Concise Summary, Exam & Quiz Questions, Formulas & Key Concepts, Anki Flashcards), optional `[MM:SS]` timestamps and class chat inclusion, plus one-click `.md` Study Pack export ready for NotebookLM, Obsidian, or ChatGPT/Gemini.
+
+### Changed
+
+- **CI & Release packaging:** Enabled mandatory TinyASR (`-DLIBRECONNECT_REQUIRE_TINYASR=ON`) and Rust toolchain setup across Windows CI and all 5 release targets (Universal Linux AppImage/Portable, Ubuntu `.deb`, Fedora `.rpm`, Arch `.pkg.tar.zst`, and Windows x64 Portable/Installer), and added `testTinyAsrManagerAndCAbi` to the Windows clean-PATH bundle smoke verification.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added
@@ -116,7 +128,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...v0.9.0
