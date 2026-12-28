@@ -171,6 +171,8 @@ qt_add_qml_module(libreconnect_lib
         src/player/ChatModel.cpp
         src/player/TranscriptModel.h
         src/player/TranscriptModel.cpp
+        src/player/TranscriptStudyExport.h
+        src/player/TranscriptStudyExport.cpp
         src/player/TranscriptEngine.h
         src/player/TranscriptEngine.cpp
         src/player/WhiteboardEngine.h

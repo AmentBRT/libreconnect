@@ -2863,22 +2863,22 @@
 <context>
     <name>RightSidebarPanel</name>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="42" />
+        <location filename="../qml/RightSidebarPanel.qml" line="41" />
         <source>Chat</source>
         <translation>چت</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="51" />
+        <location filename="../qml/RightSidebarPanel.qml" line="50" />
         <source>Transcript (%1%)</source>
         <translation>متن کلاس (%1٪)</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="52" />
+        <location filename="../qml/RightSidebarPanel.qml" line="51" />
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="59" />
+        <location filename="../qml/RightSidebarPanel.qml" line="58" />
         <source>Close sidebar</source>
         <translation>بستن پنل کناری</translation>
     </message>
@@ -3629,159 +3629,259 @@
 <context>
     <name>TranscriptPanel</name>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="44" />
+        <location filename="../qml/TranscriptPanel.qml" line="49" />
         <source>Export Speech Subtitles (.srt)</source>
         <translation>ذخیرهٔ زیرنویس گفتار (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="46" />
+        <location filename="../qml/TranscriptPanel.qml" line="51" />
         <source>SubRip Subtitles (*.srt)</source>
         <translation>زیرنویس SubRip (*.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="52" />
+        <location filename="../qml/TranscriptPanel.qml" line="57" />
         <source>SRT subtitles saved.</source>
         <translation>فایل زیرنویس SRT ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="52" />
+        <location filename="../qml/TranscriptPanel.qml" line="57" />
         <source>Failed to save SRT file.</source>
         <translation>ذخیرهٔ فایل SRT ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="58" />
+        <location filename="../qml/TranscriptPanel.qml" line="63" />
         <source>Export Transcript Text (.txt)</source>
         <translation>ذخیرهٔ متن کلاس (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="60" />
+        <location filename="../qml/TranscriptPanel.qml" line="65" />
         <source>Plain Text (*.txt)</source>
         <translation>متن ساده (*.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="63" />
+        <location filename="../qml/TranscriptPanel.qml" line="68" />
         <source>Transcript text saved.</source>
         <translation>فایل متنی کلاس ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="63" />
+        <location filename="../qml/TranscriptPanel.qml" line="68" />
         <source>Failed to save text file.</source>
         <translation>ذخیرهٔ فایل متنی ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="93" />
+        <location filename="../qml/TranscriptPanel.qml" line="74" />
+        <source>Export Study Pack (.md)</source>
+        <translation>ذخیرهٔ بستهٔ مطالعه (Markdown)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="85" />
+        <source>Markdown study pack saved.</source>
+        <translation>فایل Markdown بستهٔ مطالعه ذخیره شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="85" />
+        <source>Failed to save Markdown file.</source>
+        <translation>ذخیرهٔ فایل Markdown ناموفق بود.</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="115" />
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="111" />
+        <location filename="../qml/TranscriptPanel.qml" line="133" />
         <source>%1 words</source>
         <translation>%1 کلمه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="120" />
+        <location filename="../qml/TranscriptPanel.qml" line="142" />
         <source>CC On</source>
         <translation>زیرنویس روشن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="120" />
+        <location filename="../qml/TranscriptPanel.qml" line="142" />
         <source>CC Off</source>
         <translation>زیرنویس خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="150" />
+        <location filename="../qml/TranscriptPanel.qml" line="172" />
         <source>Search transcript...</source>
         <translation>جست‌وجو در متن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="160" />
-        <location filename="../qml/TranscriptPanel.qml" line="413" />
+        <location filename="../qml/TranscriptPanel.qml" line="182" />
+        <location filename="../qml/TranscriptPanel.qml" line="435" />
         <source>Clear</source>
         <translation>پاک کردن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="183" />
+        <location filename="../qml/TranscriptPanel.qml" line="205" />
         <source>Offline transcription is not enabled in this build.</source>
         <translation>رونویسی آفلاین در این بیلد فعال نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="200" />
+        <location filename="../qml/TranscriptPanel.qml" line="222" />
         <source>Offline Speech-to-Text (TinyASR)</source>
         <translation>تبدیل گفتار به متن آفلاین (TinyASR)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="211" />
+        <location filename="../qml/TranscriptPanel.qml" line="233" />
         <source>Download the ~38 MB on-device Persian-only model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل آفلاین فارسی (حدود ۳۸ مگابایت) را یک بار دانلود کنید تا متن قابل جستجو و زیرنویس SRT کاملاً بدون اینترنت ساخته شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="212" />
+        <location filename="../qml/TranscriptPanel.qml" line="234" />
         <source>Download the ~33 MB on-device Persian + English model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل فارسی و انگلیسی (حدود ۳۳ مگابایت) را یک بار دانلود کنید تا متن قابل جست‌وجو و زیرنویس SRT کلاس‌ها را کاملاً آفلاین بسازید.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="228" />
+        <location filename="../qml/TranscriptPanel.qml" line="250" />
         <source>Download Model (~38 MB)</source>
         <translation>دانلود مدل (حدود ۳۸ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="229" />
+        <location filename="../qml/TranscriptPanel.qml" line="251" />
         <source>Download Model (~33 MB)</source>
         <translation>دانلود مدل (حدود ۳۳ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="236" />
-        <location filename="../qml/TranscriptPanel.qml" line="452" />
+        <location filename="../qml/TranscriptPanel.qml" line="258" />
+        <location filename="../qml/TranscriptPanel.qml" line="474" />
         <source>Cancel</source>
         <translation>لغو</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="296" />
+        <location filename="../qml/TranscriptPanel.qml" line="318" />
         <source>Generate an offline searchable transcript and live subtitles for this class.</source>
         <translation>تولید متن قابل جست‌وجو و زیرنویس زنده برای این کلاس به صورت کاملاً آفلاین.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="297" />
+        <location filename="../qml/TranscriptPanel.qml" line="319" />
         <source>Open a class ZIP archive first to generate a transcript.</source>
         <translation>ابتدا فایل ZIP یک کلاس را باز کنید تا متن آن تولید شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="308" />
+        <location filename="../qml/TranscriptPanel.qml" line="330" />
         <source>Transcribe Class</source>
         <translation>تولید متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="403" />
+        <location filename="../qml/TranscriptPanel.qml" line="425" />
         <source>No matches found for "%1"</source>
         <translation>نتیجه‌ای برای «%1» پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="442" />
+        <location filename="../qml/TranscriptPanel.qml" line="464" />
         <source>%1 (%2x)</source>
         <translation>%1 (%2 برابر)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="490" />
-        <source>Save SRT</source>
-        <translation>ذخیره SRT</translation>
+        <location filename="../qml/TranscriptPanel.qml" line="515" />
+        <source>Copy for AI ▾</source>
+        <translation>کپی برای AI ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="496" />
-        <source>Save TXT</source>
-        <translation>ذخیره متن</translation>
+        <location filename="../qml/TranscriptPanel.qml" line="549" />
+        <source>Include timestamps [MM:SS]</source>
+        <translation>همراه با زمان‌بندی [MM:SS]</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="502" />
-        <source>Copy</source>
-        <translation>کپی</translation>
+        <location filename="../qml/TranscriptPanel.qml" line="560" />
+        <source>Include class chat (%1)</source>
+        <translation>شامل چت کلاس (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="505" />
+        <location filename="../qml/TranscriptPanel.qml" line="561" />
+        <source>Include class chat (none)</source>
+        <translation>شامل چت کلاس (خالی)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="578" />
+        <source>Structured Lecture Notes</source>
+        <translation>جزوهٔ کامل و ساختارمند</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="579" />
+        <source>Clean headings, LaTeX equations &amp; fixed terms</source>
+        <translation>سرفصل‌بندی، فرمول‌های LaTeX و اصلاح اصطلاحات</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="583" />
+        <source>Quick Summary &amp; Timeline</source>
+        <translation>فهرست موضوعی و خلاصهٔ سریع</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="584" />
+        <source>1-page overview + timestamped topic map</source>
+        <translation>خلاصهٔ یک‌صفحه‌ای + نقشهٔ زمانی مباحث</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="588" />
+        <source>Exam Hints &amp; Practice Questions</source>
+        <translation>نکات امتحانی و بانک سوال</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="589" />
+        <source>Emphasized traps + conceptual &amp; problem Q&amp;A</source>
+        <translation>نکات مهم استاد + سوالات مفهومی و تحلیلی</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="593" />
+        <source>Formula Sheet &amp; Glossary</source>
+        <translation>فرمول‌نامه و واژه‌نامهٔ دوزبانه</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="594" />
+        <source>Equations, units &amp; bilingual terminology</source>
+        <translation>روابط، واحدها و جدول اصطلاحات فارسی/انگلیسی</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="598" />
+        <source>Anki Flashcards (TSV)</source>
+        <translation>فلش‌کارت Anki (فرمت TSV)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="599" />
+        <source>Ready-to-import active recall cards</source>
+        <translation>کارت‌های پرسش و پاسخ آماده برای ایمپورت</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="626" />
+        <source>AI prompt + transcript copied.</source>
+        <translation>پرامپت آماده همراه با متن جلسه کپی شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="668" />
+        <source>Copy plain text only</source>
+        <translation>فقط کپی متن ساده</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="672" />
         <source>Transcript copied to clipboard.</source>
         <translation>متن کلاس در کلیپ‌بورد کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="515" />
+        <location filename="../qml/TranscriptPanel.qml" line="683" />
+        <source>Export ▾</source>
+        <translation>خروجی ▾</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="715" />
+        <source>Markdown Study Pack (.md)</source>
+        <translation>بستهٔ مطالعه (.md)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="725" />
+        <source>Subtitles (.srt)</source>
+        <translation>زیرنویس (.srt)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="735" />
+        <source>Plain Text (.txt)</source>
+        <translation>متن ساده (.txt)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="750" />
         <source>Re-run</source>
         <translation>اجرای مجدد</translation>
     </message>

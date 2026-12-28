@@ -1,4 +1,6 @@
 #include "TranscriptModel.h"
+#include "TimelineEngine.h"
+#include "TranscriptStudyExport.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -476,4 +478,84 @@ bool TranscriptModel::copyToClipboard(const QString &text) const
     }
     cb->setText(text, QClipboard::Clipboard);
     return true;
+}
+
+QString TranscriptModel::formatStudyMarkdown(TimelineEngine *timeline,
+                                             bool includeTimestamps,
+                                             bool includeChat,
+                                             const QString &language) const
+{
+    LibreConnect::StudyExportInput input;
+    input.segments = m_segments;
+    input.includeTimestamps = includeTimestamps;
+    input.includeChat = includeChat;
+    input.language = language;
+    if (timeline) {
+        input.classTitle = timeline->archiveName();
+        input.totalDurationSec = timeline->totalDuration();
+        if (includeChat && timeline->chatModel()) {
+            input.chatMessages = timeline->chatModel()->messages();
+        }
+    }
+    return LibreConnect::formatStudyMarkdown(input);
+}
+
+bool TranscriptModel::exportMarkdown(const QString &pathOrUrl,
+                                     TimelineEngine *timeline,
+                                     bool includeTimestamps,
+                                     bool includeChat,
+                                     const QString &language) const
+{
+    const QString localPath = toLocalFilePath(pathOrUrl);
+    if (localPath.isEmpty()) {
+        return false;
+    }
+    const QString content = formatStudyMarkdown(timeline, includeTimestamps, includeChat, language);
+    if (content.isEmpty()) {
+        return false;
+    }
+    QSaveFile file(localPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+    QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
+    out << content;
+    out.flush();
+    if (out.status() != QTextStream::Ok) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+QString TranscriptModel::buildAiPrompt(const QString &presetId,
+                                       TimelineEngine *timeline,
+                                       bool includeTimestamps,
+                                       bool includeChat,
+                                       const QString &language) const
+{
+    LibreConnect::StudyExportInput input;
+    input.segments = m_segments;
+    input.includeTimestamps = includeTimestamps;
+    input.includeChat = includeChat;
+    input.language = language;
+    if (timeline) {
+        input.classTitle = timeline->archiveName();
+        input.totalDurationSec = timeline->totalDuration();
+        if (includeChat && timeline->chatModel()) {
+            input.chatMessages = timeline->chatModel()->messages();
+        }
+    }
+    return LibreConnect::buildAiStudyPrompt(presetId, input);
+}
+
+bool TranscriptModel::copyAiPrompt(const QString &presetId,
+                                   TimelineEngine *timeline,
+                                   bool includeTimestamps,
+                                   bool includeChat,
+                                   const QString &language) const
+{
+    const QString prompt = buildAiPrompt(presetId, timeline, includeTimestamps, includeChat, language);
+    return copyToClipboard(prompt);
 }

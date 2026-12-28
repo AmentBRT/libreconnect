@@ -7,6 +7,8 @@
 
 #include "SrtSubtitleWriter.h"
 
+class TimelineEngine;
+
 class TranscriptModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -55,6 +57,25 @@ public:
     Q_INVOKABLE QString fullPlainText() const;
     Q_INVOKABLE bool exportSrt(const QString &pathOrUrl, double totalDuration = 0.0) const;
     Q_INVOKABLE bool exportPlainText(const QString &pathOrUrl) const;
+    Q_INVOKABLE QString formatStudyMarkdown(TimelineEngine *timeline,
+                                            bool includeTimestamps = true,
+                                            bool includeChat = true,
+                                            const QString &language = QStringLiteral("fa")) const;
+    Q_INVOKABLE bool exportMarkdown(const QString &pathOrUrl,
+                                    TimelineEngine *timeline,
+                                    bool includeTimestamps = true,
+                                    bool includeChat = true,
+                                    const QString &language = QStringLiteral("fa")) const;
+    Q_INVOKABLE QString buildAiPrompt(const QString &presetId,
+                                      TimelineEngine *timeline,
+                                      bool includeTimestamps = true,
+                                      bool includeChat = true,
+                                      const QString &language = QStringLiteral("fa")) const;
+    Q_INVOKABLE bool copyAiPrompt(const QString &presetId,
+                                  TimelineEngine *timeline,
+                                  bool includeTimestamps = true,
+                                  bool includeChat = true,
+                                  const QString &language = QStringLiteral("fa")) const;
     Q_INVOKABLE bool copyToClipboard(const QString &text) const;
 
 signals:

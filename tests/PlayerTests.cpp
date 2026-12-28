@@ -17,6 +17,7 @@
 #include "WhiteboardEngine.h"
 #include "TranscriptEngine.h"
 #include "TranscriptModel.h"
+#include "TranscriptStudyExport.h"
 
 class PlayerTests : public QObject
 {
@@ -880,10 +881,57 @@ void PlayerTests::testTranscriptModelAndEngineCache()
 
     const QString srtOut = tmpDir.filePath(QStringLiteral("out.srt"));
     const QString txtOut = tmpDir.filePath(QStringLiteral("out.txt"));
+    const QString mdOut = tmpDir.filePath(QStringLiteral("study.md"));
     QVERIFY(model.exportSrt(srtOut, 20.0));
     QVERIFY(model.exportPlainText(txtOut));
+    QVERIFY(model.exportMarkdown(mdOut, nullptr, true, false, QStringLiteral("fa")));
     QVERIFY(QFileInfo(srtOut).size() > 0);
     QVERIFY(QFileInfo(txtOut).size() > 0);
+    QVERIFY(QFileInfo(mdOut).size() > 0);
+
+    // 5) AI Study Prompts (all 5 presets in fa & en) + Markdown with chat & timestamps
+    StudyExportInput studyIn;
+    studyIn.classTitle = QStringLiteral("الکترونیک ۱ - جلسه ۱۰");
+    studyIn.totalDurationSec = 3665.0;
+    studyIn.segments = model.segments();
+    studyIn.chatMessages = {
+        {15.0, QStringLiteral("Sara"), QStringLiteral("ددلاین تمرین کی هست؟"), QString()},
+        {5.0, QStringLiteral("Ali"), QStringLiteral("فرمول گین چیه؟"), QString()}
+    };
+    studyIn.includeTimestamps = true;
+    studyIn.includeChat = true;
+    studyIn.language = QStringLiteral("fa");
+
+    const QString mdFull = formatStudyMarkdown(studyIn);
+    QVERIFY(mdFull.contains(QStringLiteral("# الکترونیک ۱ - جلسه ۱۰")));
+    QVERIFY(mdFull.contains(QStringLiteral("1:01:05")));
+    QVERIFY(mdFull.contains(QStringLiteral("[00:10]")));
+    QVERIFY(mdFull.contains(QStringLiteral("## چت کلاس")));
+    // Verify chronological chat sorting (Ali at 00:05 before Sara at 00:15)
+    QVERIFY(mdFull.indexOf(QStringLiteral("Ali")) < mdFull.indexOf(QStringLiteral("Sara")));
+
+    // Verify all 5 presets in Persian and English
+    for (const QString &preset : {QStringLiteral("notes"), QStringLiteral("summary"),
+                                  QStringLiteral("exam"), QStringLiteral("formulas"),
+                                  QStringLiteral("anki")}) {
+        studyIn.language = QStringLiteral("fa");
+        const QString pFa = buildAiStudyPrompt(preset, studyIn);
+        QVERIFY(pFa.contains(QStringLiteral("## متن گفتار کلاس")));
+        QVERIFY(pFa.contains(QStringLiteral("## چت کلاس")));
+
+        studyIn.language = QStringLiteral("en");
+        const QString pEn = buildAiStudyPrompt(preset, studyIn);
+        QVERIFY(pEn.contains(QStringLiteral("## Transcript")));
+        QVERIFY(pEn.contains(QStringLiteral("## Class Chat")));
+    }
+
+    // Verify toggles: disabling timestamps & chat cleanly omits both
+    studyIn.includeTimestamps = false;
+    studyIn.includeChat = false;
+    studyIn.language = QStringLiteral("fa");
+    const QString mdClean = formatStudyMarkdown(studyIn);
+    QVERIFY(!mdClean.contains(QStringLiteral("[00:10]")));
+    QVERIFY(!mdClean.contains(QStringLiteral("## چت کلاس")));
 }
 
 

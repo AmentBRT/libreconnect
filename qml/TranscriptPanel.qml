@@ -12,8 +12,13 @@ Rectangle {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
 
-    property bool autoScroll: true
+        property bool autoScroll: true
     property string toastText: ""
+    property bool includeTimestampsInExport: true
+    property bool includeChatInExport: true
+    readonly property int availableChatCount: (root.timelineEngine && root.timelineEngine.chatModel)
+                                              ? root.timelineEngine.chatModel.totalCount
+                                              : 0
 
     signal seekToRecordingTime(double recordingSec)
 
@@ -61,6 +66,23 @@ Rectangle {
         onAccepted: {
             const ok = root.transcriptEngine.model.exportPlainText(selectedFile.toString())
             root.showToast(ok ? qsTr("Transcript text saved.") : qsTr("Failed to save text file."))
+        }
+    }
+
+    FileDialog {
+        id: mdSaveDialog
+        title: qsTr("Export Study Pack (.md)")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["Markdown (*.md)"]
+        onAccepted: {
+            const ok = root.transcriptEngine.model.exportMarkdown(
+                selectedFile.toString(),
+                root.timelineEngine,
+                root.includeTimestampsInExport,
+                root.includeChatInExport && root.availableChatCount > 0,
+                root.appSettings ? root.appSettings.uiLanguage : "fa"
+            )
+            root.showToast(ok ? qsTr("Markdown study pack saved.") : qsTr("Failed to save Markdown file."))
         }
     }
 
@@ -474,6 +496,7 @@ Rectangle {
 
         // Bottom actions bar (when transcript is ready)
         Rectangle {
+            id: bottomBar
             Layout.fillWidth: true
             Layout.preferredHeight: 44
             visible: root.transcriptEngine.hasTranscript && !root.transcriptEngine.transcribing
@@ -486,23 +509,237 @@ Rectangle {
                 spacing: 6
 
                 AppButton {
+                    id: aiMenuBtn
                     compact: true
-                    text: qsTr("Save SRT")
-                    onClicked: srtSaveDialog.open()
-                }
-
-                AppButton {
-                    compact: true
-                    text: qsTr("Save TXT")
-                    onClicked: txtSaveDialog.open()
-                }
-
-                AppButton {
-                    compact: true
-                    text: qsTr("Copy")
+                    primary: true
+                    text: qsTr("Copy for AI ▾")
                     onClicked: {
-                        if (root.transcriptEngine.model.copyToClipboard(root.transcriptEngine.model.fullPlainText())) {
-                            root.showToast(qsTr("Transcript copied to clipboard."))
+                        if (aiPromptPopup.opened) {
+                            aiPromptPopup.close()
+                        } else {
+                            exportMenuPopup.close()
+                            aiPromptPopup.open()
+                        }
+                    }
+
+                    Popup {
+                        id: aiPromptPopup
+                        width: Math.max(220, Math.min(root.width - 16, 290))
+                        x: root.LayoutMirroring.enabled ? (aiMenuBtn.width - width) : 0
+                        y: -(implicitHeight + 6)
+                        padding: 8
+                        modal: false
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            radius: 10
+                            color: "#0f172a"
+                            border.width: 1
+                            border.color: "#334155"
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 4
+
+                            // Context options
+                            CheckBox {
+                                Layout.fillWidth: true
+                                checked: root.includeTimestampsInExport
+                                onToggled: root.includeTimestampsInExport = checked
+                                text: qsTr("Include timestamps [MM:SS]")
+                                font.pixelSize: 11
+                                palette.windowText: "#cbd5e1"
+                            }
+
+                            CheckBox {
+                                Layout.fillWidth: true
+                                enabled: root.availableChatCount > 0
+                                checked: root.includeChatInExport && root.availableChatCount > 0
+                                onToggled: root.includeChatInExport = checked
+                                text: root.availableChatCount > 0
+                                      ? qsTr("Include class chat (%1)").arg(root.availableChatCount)
+                                      : qsTr("Include class chat (none)")
+                                font.pixelSize: 11
+                                palette.windowText: enabled ? "#cbd5e1" : "#64748b"
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                color: "#1e293b"
+                            }
+
+                            Repeater {
+                                model: [
+                                    {
+                                        presetId: "notes",
+                                        title: qsTr("Structured Lecture Notes"),
+                                        subtitle: qsTr("Clean headings, LaTeX equations & fixed terms")
+                                    },
+                                    {
+                                        presetId: "summary",
+                                        title: qsTr("Quick Summary & Timeline"),
+                                        subtitle: qsTr("1-page overview + timestamped topic map")
+                                    },
+                                    {
+                                        presetId: "exam",
+                                        title: qsTr("Exam Hints & Practice Questions"),
+                                        subtitle: qsTr("Emphasized traps + conceptual & problem Q&A")
+                                    },
+                                    {
+                                        presetId: "formulas",
+                                        title: qsTr("Formula Sheet & Glossary"),
+                                        subtitle: qsTr("Equations, units & bilingual terminology")
+                                    },
+                                    {
+                                        presetId: "anki",
+                                        title: qsTr("Anki Flashcards (TSV)"),
+                                        subtitle: qsTr("Ready-to-import active recall cards")
+                                    }
+                                ]
+
+                                delegate: Rectangle {
+                                    id: presetRow
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: presetCol.implicitHeight + 10
+                                    radius: 6
+                                    color: presetMouse.containsMouse ? "#1e293b" : "transparent"
+
+                                    MouseArea {
+                                        id: presetMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const ok = root.transcriptEngine.model.copyAiPrompt(
+                                                presetRow.modelData.presetId,
+                                                root.timelineEngine,
+                                                root.includeTimestampsInExport,
+                                                root.includeChatInExport && root.availableChatCount > 0,
+                                                root.appSettings ? root.appSettings.uiLanguage : "fa"
+                                            )
+                                            aiPromptPopup.close()
+                                            if (ok) {
+                                                root.showToast(qsTr("AI prompt + transcript copied."))
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        id: presetCol
+                                        anchors.fill: parent
+                                        anchors.margins: 5
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: presetRow.modelData.title
+                                            color: "#f8fafc"
+                                            font.pixelSize: 12
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: presetRow.modelData.subtitle
+                                            color: "#94a3b8"
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                color: "#1e293b"
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Copy plain text only")
+                                onClicked: {
+                                    aiPromptPopup.close()
+                                    if (root.transcriptEngine.model.copyToClipboard(root.transcriptEngine.model.fullPlainText())) {
+                                        root.showToast(qsTr("Transcript copied to clipboard."))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppButton {
+                    id: exportMenuBtn
+                    compact: true
+                    text: qsTr("Export ▾")
+                    onClicked: {
+                        if (exportMenuPopup.opened) {
+                            exportMenuPopup.close()
+                        } else {
+                            aiPromptPopup.close()
+                            exportMenuPopup.open()
+                        }
+                    }
+
+                    Popup {
+                        id: exportMenuPopup
+                        width: Math.max(185, Math.min(root.width - 16, 225))
+                        x: root.LayoutMirroring.enabled ? (exportMenuBtn.width - width) : 0
+                        y: -(implicitHeight + 6)
+                        padding: 6
+                        modal: false
+                        focus: true
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            radius: 10
+                            color: "#0f172a"
+                            border.width: 1
+                            border.color: "#334155"
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 4
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Markdown Study Pack (.md)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    mdSaveDialog.open()
+                                }
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Subtitles (.srt)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    srtSaveDialog.open()
+                                }
+                            }
+
+                            AppButton {
+                                Layout.fillWidth: true
+                                compact: true
+                                text: qsTr("Plain Text (.txt)")
+                                onClicked: {
+                                    exportMenuPopup.close()
+                                    txtSaveDialog.open()
+                                }
+                            }
                         }
                     }
                 }
