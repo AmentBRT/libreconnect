@@ -1,6 +1,7 @@
 #include "SrtSubtitleWriter.h"
 
 #include <QFile>
+#include <QSaveFile>
 #include <QStringConverter>
 #include <QStringList>
 #include <QTextStream>
@@ -20,6 +21,15 @@ constexpr qint64 kCueGapMs = 100;
 constexpr qint64 kTailReserveMs = 500;
 constexpr qint64 kMinTailCueMs = 250;
 
+constexpr int kSpeechCueMaxChars = 84;
+constexpr int kSpeechCueLineWrapChars = 42;
+constexpr double kSpeechCueMaxDurationSec = 6.0;
+constexpr double kSpeechCueSilenceBreakSec = 1.0;
+
+constexpr int kSegmentMaxChars = 220;
+constexpr double kSegmentMaxDurationSec = 12.0;
+constexpr double kSegmentSilenceBreakSec = 2.0;
+
 struct SanitizedMsg {
     qint64 timeMs = 0;
     QStringList lines;
@@ -31,6 +41,68 @@ struct CueGroup {
     qint64 endMs = 0;
     QStringList lines;
 };
+
+bool endsWithSentencePunctuation(const QString &token)
+{
+    qsizetype idx = token.size() - 1;
+    while (idx >= 0) {
+        const QChar ch = token.at(idx);
+        if (ch == QLatin1Char('"') || ch == QLatin1Char('\'') || ch == QLatin1Char(')')
+            || ch == QLatin1Char(']') || ch == QChar(0x00BB) || ch == QChar(0x201D)) {
+            --idx;
+            continue;
+        }
+        break;
+    }
+    if (idx < 0) {
+        return false;
+    }
+    const QChar last = token.at(idx);
+    return last == QLatin1Char('.')
+        || last == QLatin1Char('?')
+        || last == QLatin1Char('!')
+        || last == QChar(0x061F) // Arabic/Persian question mark ؟
+        || last == QChar(0x061B) // Arabic/Persian semicolon ؛
+        || last == QChar(0x2026); // Ellipsis …
+}
+
+bool endsWithClausePunctuation(const QString &token)
+{
+    if (token.isEmpty()) {
+        return false;
+    }
+    const QChar last = token.at(token.size() - 1);
+    return last == QLatin1Char(',')
+        || last == QChar(0x060C) // Arabic/Persian comma ،
+        || last == QLatin1Char(':')
+        || last == QLatin1Char(';');
+}
+
+QString wrapSubtitleTwoLines(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.size() <= kSpeechCueLineWrapChars) {
+        return trimmed;
+    }
+
+    const qsizetype target = trimmed.size() / 2;
+    qsizetype bestSplit = -1;
+    qsizetype bestDist = trimmed.size();
+    for (qsizetype i = 1; i < trimmed.size() - 1; ++i) {
+        if (trimmed.at(i) == QLatin1Char(' ')) {
+            const qsizetype dist = std::abs(i - target);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestSplit = i;
+            }
+        }
+    }
+
+    if (bestSplit <= 0) {
+        return trimmed;
+    }
+    return trimmed.left(bestSplit).trimmed() + QLatin1Char('\n') + trimmed.mid(bestSplit + 1).trimmed();
+}
 
 QStringList sanitizeCueLines(const QString &raw)
 {
@@ -74,15 +146,19 @@ QString formatSrtTimeMs(qint64 totalMs)
         .arg(ms, 3, 10, QLatin1Char('0'));
 }
 
-} // namespace
-
-QString formatSrtTime(double sec)
+qint64 secToMs(double sec)
 {
     const double safeSec = (std::isfinite(sec) && sec > 0.0)
                                ? (std::min)(sec, 86400.0 * 365.0)
                                : 0.0;
-    const qint64 totalMs = (std::max)(qint64{0}, static_cast<qint64>(std::llround(safeSec * 1000.0)));
-    return formatSrtTimeMs(totalMs);
+    return (std::max)(qint64{0}, static_cast<qint64>(std::llround(safeSec * 1000.0)));
+}
+
+} // namespace
+
+QString formatSrtTime(double sec)
+{
+    return formatSrtTimeMs(secToMs(sec));
 }
 
 QString formatChatSrt(const QVector<ChatEntry> &messages, double totalDuration)
@@ -92,12 +168,7 @@ QString formatChatSrt(const QVector<ChatEntry> &messages, double totalDuration)
     }
 
     const bool hasPositiveDuration = std::isfinite(totalDuration) && totalDuration > 0.0;
-    const double clampedTotalSec = hasPositiveDuration
-                                       ? (std::min)(totalDuration, 86400.0 * 365.0)
-                                       : 0.0;
-    const qint64 totalMs = hasPositiveDuration
-                               ? (std::max)(qint64{1}, static_cast<qint64>(std::llround(clampedTotalSec * 1000.0)))
-                               : 0;
+    const qint64 totalMs = hasPositiveDuration ? (std::max)(qint64{1}, secToMs(totalDuration)) : 0;
 
     QVector<SanitizedMsg> sanitized;
     sanitized.reserve(messages.size());
@@ -111,10 +182,7 @@ QString formatChatSrt(const QVector<ChatEntry> &messages, double totalDuration)
             lines[0] = sender + QStringLiteral(": ") + lines.at(0);
         }
 
-        const double safeSec = (std::isfinite(msg.recordingTimeSec) && msg.recordingTimeSec > 0.0)
-                                   ? (std::min)(msg.recordingTimeSec, 86400.0 * 365.0)
-                                   : 0.0;
-        qint64 timeMs = (std::max)(qint64{0}, static_cast<qint64>(std::llround(safeSec * 1000.0)));
+        qint64 timeMs = secToMs(msg.recordingTimeSec);
         if (hasPositiveDuration) {
             timeMs = (std::min)(timeMs, totalMs);
         }
@@ -181,7 +249,6 @@ QString formatChatSrt(const QVector<ChatEntry> &messages, double totalDuration)
                && groups.at(tailStart).startMs <= groups.at(tailStart - 1).endMs + kCueGapMs) {
             --tailStart;
         }
-        // Also pull in contiguous burst cues whose end spilled or hit totalMs
         while (tailStart > 0 && groups.at(tailStart).startMs == groups.at(tailStart - 1).endMs + kCueGapMs
                && groups.at(tailStart - 1).endMs >= totalMs - kMinTailCueMs) {
             --tailStart;
@@ -261,8 +328,8 @@ bool writeChatSrtFile(const QVector<ChatEntry> &messages,
         return false;
     }
 
-    QFile file(srtPath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    QSaveFile file(srtPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         return false;
     }
 
@@ -270,9 +337,282 @@ bool writeChatSrtFile(const QVector<ChatEntry> &messages,
     out.setEncoding(QStringConverter::Utf8);
     out << content;
     out.flush();
-    const bool streamOk = (out.status() == QTextStream::Ok);
-    file.close();
-    return streamOk && file.error() == QFileDevice::NoError;
+    if (out.status() != QTextStream::Ok) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
+}
+
+QVector<TranscriptSegment> groupWordsIntoSegments(const QVector<TranscriptWord> &words)
+{
+    QVector<TranscriptSegment> segments;
+    if (words.isEmpty()) {
+        return segments;
+    }
+
+    QVector<TranscriptWord> sorted = words;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const TranscriptWord &a, const TranscriptWord &b) {
+        const double sa = (std::isfinite(a.startSec) && a.startSec >= 0.0) ? a.startSec : 0.0;
+        const double sb = (std::isfinite(b.startSec) && b.startSec >= 0.0) ? b.startSec : 0.0;
+        if (sa != sb) {
+            return sa < sb;
+        }
+        const double ea = (std::isfinite(a.endSec) && a.endSec >= sa) ? a.endSec : sa;
+        const double eb = (std::isfinite(b.endSec) && b.endSec >= sb) ? b.endSec : sb;
+        return ea < eb;
+    });
+
+    TranscriptSegment current;
+    bool hasCurrent = false;
+    bool pendingParagraphBreak = false;
+    double lastEndSec = 0.0;
+
+    auto flushCurrent = [&]() {
+        if (!hasCurrent) {
+            return;
+        }
+        current.text = current.text.trimmed();
+        if (!current.text.isEmpty()) {
+            if (current.endSec < current.startSec) {
+                current.endSec = current.startSec;
+            }
+            segments.append(std::move(current));
+        }
+        current = TranscriptSegment{};
+        hasCurrent = false;
+    };
+
+    for (const TranscriptWord &w : sorted) {
+        const QString token = w.text.trimmed();
+        if (token.isEmpty()) {
+            if (w.paragraphBreak) {
+                pendingParagraphBreak = true;
+            }
+            continue;
+        }
+
+        const bool isParaBreak = w.paragraphBreak || pendingParagraphBreak;
+        pendingParagraphBreak = false;
+
+        const double startSec = (std::isfinite(w.startSec) && w.startSec >= 0.0) ? w.startSec : 0.0;
+        const double endSec = (std::isfinite(w.endSec) && w.endSec >= startSec) ? w.endSec : startSec;
+
+        if (hasCurrent) {
+            const double gapSec = startSec - lastEndSec;
+            const double spanSec = endSec - current.startSec;
+            const bool shouldBreak = isParaBreak
+                || gapSec >= kSegmentSilenceBreakSec
+                || spanSec >= kSegmentMaxDurationSec
+                || (current.text.size() + token.size() + 1) > kSegmentMaxChars;
+            if (shouldBreak) {
+                flushCurrent();
+            }
+        }
+
+        if (!hasCurrent) {
+            current.startSec = startSec;
+            current.endSec = endSec;
+            current.text = token;
+            current.paragraphStart = isParaBreak || segments.isEmpty();
+            hasCurrent = true;
+        } else {
+            current.text.append(QLatin1Char(' '));
+            current.text.append(token);
+            current.endSec = (std::max)(current.endSec, endSec);
+        }
+
+        lastEndSec = endSec;
+
+        if (endsWithSentencePunctuation(token)
+            && (current.text.size() >= 70 || (current.endSec - current.startSec) >= 5.0)) {
+            flushCurrent();
+        }
+    }
+
+    flushCurrent();
+    return segments;
+}
+
+QString formatSpeechSrt(const QVector<TranscriptWord> &words, double totalDuration)
+{
+    if (words.isEmpty()) {
+        return {};
+    }
+
+    struct SpeechCue {
+        qint64 startMs = 0;
+        qint64 endMs = 0;
+        QString text;
+    };
+
+    const bool hasDuration = std::isfinite(totalDuration) && totalDuration > 0.0;
+    const qint64 maxMs = hasDuration ? (std::max)(qint64{1}, secToMs(totalDuration)) : 0;
+
+    QVector<TranscriptWord> sorted = words;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const TranscriptWord &a, const TranscriptWord &b) {
+        const double sa = (std::isfinite(a.startSec) && a.startSec >= 0.0) ? a.startSec : 0.0;
+        const double sb = (std::isfinite(b.startSec) && b.startSec >= 0.0) ? b.startSec : 0.0;
+        if (sa != sb) {
+            return sa < sb;
+        }
+        const double ea = (std::isfinite(a.endSec) && a.endSec >= sa) ? a.endSec : sa;
+        const double eb = (std::isfinite(b.endSec) && b.endSec >= sb) ? b.endSec : sb;
+        return ea < eb;
+    });
+
+    QVector<SpeechCue> cues;
+    SpeechCue current;
+    bool hasCurrent = false;
+    bool pendingParagraphBreak = false;
+    double currentStartSec = 0.0;
+    double lastEndSec = 0.0;
+
+    auto flushCue = [&]() {
+        if (!hasCurrent) {
+            return;
+        }
+        const QString trimmed = current.text.trimmed();
+        if (!trimmed.isEmpty()) {
+            current.text = wrapSubtitleTwoLines(trimmed);
+            if (current.endMs <= current.startMs) {
+                current.endMs = current.startMs + 300;
+            }
+            cues.append(std::move(current));
+        }
+        current = SpeechCue{};
+        hasCurrent = false;
+    };
+
+    for (const TranscriptWord &w : sorted) {
+        const QString token = w.text.trimmed();
+        if (token.isEmpty()) {
+            if (w.paragraphBreak) {
+                pendingParagraphBreak = true;
+            }
+            continue;
+        }
+
+        const bool isParaBreak = w.paragraphBreak || pendingParagraphBreak;
+        pendingParagraphBreak = false;
+
+        const double startSec = (std::isfinite(w.startSec) && w.startSec >= 0.0) ? w.startSec : 0.0;
+        const double endSec = (std::isfinite(w.endSec) && w.endSec >= startSec) ? w.endSec : (startSec + 0.25);
+
+        if (hasCurrent) {
+            const double gapSec = startSec - lastEndSec;
+            const double spanSec = endSec - currentStartSec;
+            const bool shouldBreak = isParaBreak
+                || gapSec >= kSpeechCueSilenceBreakSec
+                || spanSec >= kSpeechCueMaxDurationSec
+                || (current.text.size() + token.size() + 1) > kSpeechCueMaxChars;
+            if (shouldBreak) {
+                flushCue();
+            }
+        }
+
+        if (!hasCurrent) {
+            currentStartSec = startSec;
+            current.startMs = secToMs(startSec);
+            current.endMs = secToMs(endSec);
+            current.text = token;
+            hasCurrent = true;
+        } else {
+            current.text.append(QLatin1Char(' '));
+            current.text.append(token);
+            current.endMs = (std::max)(current.endMs, secToMs(endSec));
+        }
+
+        lastEndSec = endSec;
+
+        if ((endsWithSentencePunctuation(token) && current.text.size() >= 24)
+            || (endsWithClausePunctuation(token) && current.text.size() >= 52)) {
+            flushCue();
+        }
+    }
+
+    flushCue();
+    if (cues.isEmpty()) {
+        return {};
+    }
+
+    // Ensure monotonic, non-overlapping cue timing and optional totalDuration clamp.
+    QVector<SpeechCue> normalized;
+    normalized.reserve(cues.size());
+    for (SpeechCue cue : cues) {
+        if (hasDuration) {
+            if (cue.startMs >= maxMs) {
+                if (!normalized.isEmpty()) {
+                    const QString combined = normalized.last().text + QLatin1Char(' ') + cue.text;
+                    normalized.last().text = wrapSubtitleTwoLines(combined.simplified());
+                    normalized.last().endMs = maxMs;
+                }
+                continue;
+            }
+            cue.endMs = (std::min)(cue.endMs, maxMs);
+        }
+
+        if (!normalized.isEmpty() && cue.startMs < normalized.last().endMs) {
+            normalized.last().endMs = (std::max)(normalized.last().startMs + 100, cue.startMs - 10);
+            if (cue.startMs < normalized.last().endMs) {
+                cue.startMs = normalized.last().endMs;
+            }
+        }
+
+        if (hasDuration && cue.startMs >= maxMs) {
+            if (!normalized.isEmpty()) {
+                const QString combined = normalized.last().text + QLatin1Char(' ') + cue.text;
+                normalized.last().text = wrapSubtitleTwoLines(combined.simplified());
+                normalized.last().endMs = maxMs;
+            }
+            continue;
+        }
+
+        if (cue.endMs <= cue.startMs) {
+            cue.endMs = hasDuration ? (std::min)(maxMs, cue.startMs + 250) : (cue.startMs + 250);
+        }
+        if (cue.endMs > cue.startMs) {
+            normalized.append(std::move(cue));
+        }
+    }
+    cues = std::move(normalized);
+    if (cues.isEmpty()) {
+        return {};
+    }
+
+    QString result;
+    QTextStream out(&result);
+    for (qsizetype i = 0; i < cues.size(); ++i) {
+        out << (i + 1) << '\n';
+        out << formatSrtTimeMs(cues.at(i).startMs) << " --> " << formatSrtTimeMs(cues.at(i).endMs) << '\n';
+        out << cues.at(i).text << "\n\n";
+    }
+    return result;
+}
+
+bool writeSpeechSrtFile(const QVector<TranscriptWord> &words,
+                        double totalDuration,
+                        const QString &srtPath)
+{
+    const QString content = formatSpeechSrt(words, totalDuration);
+    if (content.isEmpty()) {
+        return false;
+    }
+
+    QSaveFile file(srtPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        return false;
+    }
+
+    QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
+    out << content;
+    out.flush();
+    if (out.status() != QTextStream::Ok) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
 }
 
 } // namespace LibreConnect

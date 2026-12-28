@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "TimelineEngine.h"
+#include "TranscriptEngine.h"
 
 class VideoExporter : public QObject
 {
@@ -56,7 +57,9 @@ public:
                                  int voiceEnhanceMode,
                                  bool includeChatSubtitles,
                                  bool darkBoard,
-                                 bool followPdfZoom);
+                                 bool followPdfZoom,
+                                 bool includeSpeechSubtitles = false,
+                                 TranscriptEngine *transcriptEngine = nullptr);
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE QString urlToLocalPath(const QString &pathOrUrl) const;
     Q_INVOKABLE void resetStatus();

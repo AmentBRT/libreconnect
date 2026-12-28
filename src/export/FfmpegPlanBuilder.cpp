@@ -247,6 +247,14 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         ++nextInputIdx;
     }
 
+    int speechSrtInputIdx = -1;
+    if (!isAudioOnly && !input.speechSrtPath.isEmpty()) {
+        speechSrtInputIdx = nextInputIdx;
+        args << QStringLiteral("-sub_charenc") << QStringLiteral("UTF-8")
+             << QStringLiteral("-i") << input.speechSrtPath;
+        ++nextInputIdx;
+    }
+
     QStringList filterParts;
     QString videoMapLabel;
 
@@ -320,11 +328,25 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
          << QStringLiteral("-ac") << QString::number(plan.spec.audioChannels)
          << QStringLiteral("-ar") << QStringLiteral("44100");
 
-    if (srtInputIdx >= 0) {
-        args << QStringLiteral("-map") << QStringLiteral("%1:0").arg(srtInputIdx)
-             << QStringLiteral("-c:s") << QStringLiteral("mov_text")
-             << QStringLiteral("-metadata:s:s:0") << QStringLiteral("language=fas")
-             << QStringLiteral("-metadata:s:s:0") << QStringLiteral("title=Chat");
+    if (srtInputIdx >= 0 || speechSrtInputIdx >= 0) {
+        int subOutIdx = 0;
+        if (srtInputIdx >= 0) {
+            args << QStringLiteral("-map") << QStringLiteral("%1:0").arg(srtInputIdx);
+        }
+        if (speechSrtInputIdx >= 0) {
+            args << QStringLiteral("-map") << QStringLiteral("%1:0").arg(speechSrtInputIdx);
+        }
+        args << QStringLiteral("-c:s") << QStringLiteral("mov_text");
+        if (srtInputIdx >= 0) {
+            args << QStringLiteral("-metadata:s:s:%1").arg(subOutIdx) << QStringLiteral("language=fas")
+                 << QStringLiteral("-metadata:s:s:%1").arg(subOutIdx) << QStringLiteral("title=Chat");
+            ++subOutIdx;
+        }
+        if (speechSrtInputIdx >= 0) {
+            args << QStringLiteral("-metadata:s:s:%1").arg(subOutIdx) << QStringLiteral("language=fas")
+                 << QStringLiteral("-metadata:s:s:%1").arg(subOutIdx) << QStringLiteral("title=Speech");
+            ++subOutIdx;
+        }
     }
 
     // Explicit container format so staged ".libreconnect.part" filenames mux reliably.

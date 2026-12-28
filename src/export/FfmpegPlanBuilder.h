@@ -56,6 +56,7 @@ struct ExportPlanInput {
     QVector<MediaSegment> audioSegments;
     QVector<MediaSegment> videoSegments;
     QString srtPath;
+    QString speechSrtPath;
     QString outputPath;
 };
 

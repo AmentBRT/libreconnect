@@ -230,10 +230,20 @@ ApplicationWindow {
         id: deepFilterStore
     }
 
+    TinyAsrManager {
+        id: tinyAsrStore
+        selectedModel: settingsStore.tinyAsrModel
+    }
+
+    TranscriptEngine {
+        id: transcriptStore
+    }
+
     TimelineEngine {
         id: engine
         onTimelineReady: {
             playerView.loadTimeline()
+            transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
         }
     }
 
@@ -424,6 +434,7 @@ ApplicationWindow {
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
+                    transcriptModel: transcriptStore.model
                     libraryModel: libraryStore
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
@@ -440,15 +451,19 @@ ApplicationWindow {
                     }
                 }
 
-                ChatPanel {
+                RightSidebarPanel {
                     id: chatPanel
                     visible: settingsStore.chatPanelVisible && !root.fullscreenMode && !root.overlayDrawerMode
                     clip: true
-                    SplitView.preferredWidth: 290
-                    SplitView.minimumWidth: 200
-                    SplitView.maximumWidth: 420
+                    SplitView.preferredWidth: 310
+                    SplitView.minimumWidth: 220
+                    SplitView.maximumWidth: 440
                     SplitView.fillHeight: true
                     chatModel: engine.chatModel
+                    transcriptEngine: transcriptStore
+                    tinyAsrManager: tinyAsrStore
+                    timelineEngine: engine
+                    appSettings: settingsStore
                     onSeekToRecordingTime: (recordingSec) => {
                         playerView.seekToSeconds(recordingSec)
                     }
@@ -546,9 +561,13 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: root.overlayDrawerOpen && settingsStore.chatPanelVisible && !settingsStore.libraryPanelVisible
                     sourceComponent: Component {
-                        ChatPanel {
+                        RightSidebarPanel {
                             clip: true
                             chatModel: engine.chatModel
+                            transcriptEngine: transcriptStore
+                            tinyAsrManager: tinyAsrStore
+                            timelineEngine: engine
+                            appSettings: settingsStore
                             onSeekToRecordingTime: (recordingSec) => {
                                 playerView.seekToSeconds(recordingSec)
                             }
@@ -607,6 +626,7 @@ ApplicationWindow {
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
+                    transcriptEngine: transcriptStore
                     webSession: sessionManager
                     onClosed: root.showExportDialog = false
                 }
@@ -624,6 +644,7 @@ ApplicationWindow {
                     appSettings: settingsStore
                     translationManager: root.translationStore
                     deepFilterManager: deepFilterStore
+                    tinyAsrManager: tinyAsrStore
                     webSession: sessionManager
                     onClosed: root.showSettings = false
                 }

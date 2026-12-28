@@ -49,6 +49,8 @@ struct ExportJob {
     QString deepFilterCliPath;
     bool deepFilterEnabled = false;
     bool includeChatSubtitles = false;
+    bool includeSpeechSubtitles = false;
+    QVector<LibreConnect::TranscriptWord> speechWords;
     bool darkBoard = false;
     bool followPdfZoom = true;
 
@@ -415,7 +417,9 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                 int voiceEnhanceMode,
                                 bool includeChatSubtitles,
                                 bool darkBoard,
-                                bool followPdfZoom)
+                                bool followPdfZoom,
+                                bool includeSpeechSubtitles,
+                                TranscriptEngine *transcriptEngine)
 {
     if (m_exporting) {
         return;
@@ -485,6 +489,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
     job->deepFilterCliPath = m_deepFilterCliPath;
     job->deepFilterEnabled = m_deepFilterEnabled;
     job->includeChatSubtitles = includeChatSubtitles && (preset != LibreConnect::ExportPreset::Audio);
+    job->includeSpeechSubtitles = includeSpeechSubtitles && (preset != LibreConnect::ExportPreset::Audio);
+    job->speechWords = (transcriptEngine && transcriptEngine->model()) ? transcriptEngine->model()->words() : QVector<LibreConnect::TranscriptWord>{};
     job->darkBoard = darkBoard;
     job->followPdfZoom = followPdfZoom;
     job->totalDuration = std::max(1.0, engine->totalDuration());
@@ -556,6 +562,13 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 srtPath = candidateSrt;
             }
         }
+        QString speechSrtPath;
+        if (job->includeSpeechSubtitles && !job->speechWords.isEmpty() && workTemp.isValid()) {
+            const QString candidateSpeechSrt = QDir(workTemp.path()).filePath(QStringLiteral("speech.srt"));
+            if (LibreConnect::writeSpeechSrtFile(job->speechWords, job->totalDuration, candidateSpeechSrt)) {
+                speechSrtPath = candidateSpeechSrt;
+            }
+        }
 
         const QString stagedPath = job->outputPath + QStringLiteral(".libreconnect.part");
         QFile::remove(stagedPath);
@@ -610,6 +623,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.audioSegments = effectiveAudioSegments;
         planInput.videoSegments = job->videoSegments;
         planInput.srtPath = srtPath;
+        planInput.speechSrtPath = speechSrtPath;
         planInput.outputPath = stagedPath;
 
         LibreConnect::FfmpegPlan plan = LibreConnect::buildFfmpegPlan(planInput);

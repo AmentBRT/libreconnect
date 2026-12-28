@@ -31,6 +31,8 @@
 #include "AppSettings.h"
 #include "ChatModel.h"
 #include "DeepFilterManager.h"
+#include "TinyAsrManager.h"
+#include "TranscriptEngine.h"
 #include "LibraryModel.h"
 #include "LiveRoomClient.h"
 #include "RecordingQueueModel.h"
@@ -307,6 +309,8 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
 
     AppSettings appSettings;
     DeepFilterManager deepFilterManager;
+    TinyAsrManager tinyAsrManager;
+    TranscriptEngine transcriptEngine;
     LibraryModel libraryModel;
     libraryModel.setDownloadsDir(dlDir.path());
     TimelineEngine timelineEngine;
@@ -378,7 +382,8 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
     auto settingsPlaybackSection = instantiate(QStringLiteral("SettingsPlaybackSection.qml"), {
         {QStringLiteral("width"), 560},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
-        {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)}
+        {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)}
     });
     auto settingsServerSection = instantiate(QStringLiteral("SettingsServerSection.qml"), {
         {QStringLiteral("width"), 560},
@@ -394,6 +399,7 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("height"), 760},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
         {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
     });
     auto exportDialog = instantiate(QStringLiteral("ExportDialog.qml"), {
@@ -403,6 +409,7 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
         {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
     });
     auto batchDialog = instantiate(QStringLiteral("BatchDownloadDialog.qml"), {
@@ -415,6 +422,25 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("height"), 600},
         {QStringLiteral("chatModel"), QVariant::fromValue(timelineEngine.chatModel())}
     });
+    auto transcriptPanel = instantiate(QStringLiteral("TranscriptPanel.qml"), {
+        {QStringLiteral("width"), 320},
+        {QStringLiteral("height"), 600},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
+        {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
+        {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)}
+    });
+    auto rightSidebarPanel = instantiate(QStringLiteral("RightSidebarPanel.qml"), {
+        {QStringLiteral("width"), 320},
+        {QStringLiteral("height"), 600},
+        {QStringLiteral("chatModel"), QVariant::fromValue(timelineEngine.chatModel())},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
+        {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
+        {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)}
+    });
+    QVERIFY(transcriptPanel != nullptr);
+    QVERIFY(rightSidebarPanel != nullptr);
     auto playerOsd = instantiate(QStringLiteral("PlayerOsd.qml"), {});
     auto playerOverlays = instantiate(QStringLiteral("PlayerOverlays.qml"), {
         {QStringLiteral("width"), 800},

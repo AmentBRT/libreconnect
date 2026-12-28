@@ -27,11 +27,14 @@ jobs:
             qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
             qml6-module-qtqml-workerscript qml6-module-qtwebengine \
-            ffmpeg unzip libmpv-dev libgl1-mesa-dev
+            ffmpeg unzip libmpv-dev libgl1-mesa-dev zlib1g-dev
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Configure & Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build -j"$(nproc)"
 
       - name: Run Unit & Integration Tests (CTest)
@@ -133,6 +136,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Download & Prepare libmpv SDK
         shell: pwsh
