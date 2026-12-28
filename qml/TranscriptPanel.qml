@@ -12,7 +12,8 @@ Rectangle {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
 
-        property bool autoScroll: true
+    readonly property bool isRtl: Qt.application.layoutDirection === Qt.RightToLeft
+    property bool autoScroll: true
     property string toastText: ""
     property bool includeTimestampsInExport: true
     property bool includeChatInExport: true
@@ -525,7 +526,7 @@ Rectangle {
                     Popup {
                         id: aiPromptPopup
                         width: Math.max(220, Math.min(root.width - 16, 290))
-                        x: root.LayoutMirroring.enabled ? (aiMenuBtn.width - width) : 0
+                        x: root.isRtl ? (aiMenuBtn.width - width) : 0
                         y: -(implicitHeight + 6)
                         padding: 8
                         modal: false
@@ -694,7 +695,7 @@ Rectangle {
                     Popup {
                         id: exportMenuPopup
                         width: Math.max(185, Math.min(root.width - 16, 225))
-                        x: root.LayoutMirroring.enabled ? (exportMenuBtn.width - width) : 0
+                        x: root.isRtl ? (exportMenuBtn.width - width) : 0
                         y: -(implicitHeight + 6)
                         padding: 6
                         modal: false

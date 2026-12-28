@@ -165,7 +165,7 @@ set_target_properties(tinyasr_static PROPERTIES
 )
 
 if(WIN32)
-    set(_tinyasr_sys_libs ws2_32 userenv bcrypt ntdll advapi32)
+    set(_tinyasr_sys_libs ws2_32 userenv bcrypt ntdll advapi32 synchronization)
 elseif(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
     set(_tinyasr_sys_libs Threads::Threads ${CMAKE_DL_LIBS} m)
