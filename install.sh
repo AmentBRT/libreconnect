@@ -229,7 +229,14 @@ info "Selected installation method: ${C_BOLD}${METHOD}${C_RESET}"
 
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+SUDO_PROMPTED=0
+cleanup() {
+  rm -rf "$TMP_DIR"
+  if [ "$SUDO_PROMPTED" -eq 1 ] && [ -r /dev/tty ]; then
+    stty sane </dev/tty 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
 
 verify_checksum() {
   local file_path="$1"
@@ -320,7 +327,16 @@ run_sudo() {
   if [ "$(id -u)" -eq 0 ]; then
     "$@"
   elif command -v sudo >/dev/null 2>&1; then
-    sudo "$@"
+    if sudo -n true 2>/dev/null; then
+      sudo "$@"
+    elif [ -r /dev/tty ]; then
+      SUDO_PROMPTED=1
+      stty sane </dev/tty 2>/dev/null || true
+      sudo -v </dev/tty || err "sudo authentication failed."
+      sudo "$@" </dev/tty
+    else
+      err "Root privileges are required for method '${METHOD}', and no interactive terminal (/dev/tty) is available for sudo. Run 'sudo -v' first or use --method appimage."
+    fi
   else
     err "Root privileges are required for method '${METHOD}', but sudo is not available. Re-run with --method appimage or --method portable."
   fi
@@ -332,7 +348,9 @@ case "$METHOD" in
     download_file "${BASE_URL}/${ASSET}" "$TMP_DIR/${ASSET}"
     verify_checksum "$TMP_DIR/${ASSET}"
     info "Installing native Debian/Ubuntu package via apt..."
-    run_sudo apt-get update
+    if ! run_sudo apt-get update; then
+      warn "apt-get update reported errors (for example, an unreachable third-party repository); continuing with package installation..."
+    fi
     run_sudo apt-get install -y "$TMP_DIR/${ASSET}"
     ok "$APP_NAME ${VERSION} installed successfully! Launch it from your app menu or run: libreconnect"
     ;;
