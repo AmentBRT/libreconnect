@@ -15,6 +15,7 @@
 #include <QUrl>
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
+#include "AiPromptStore.h"
 #include "AppSettings.h"
 #include "DeepLinkParser.h"
 #include "SingleInstanceGuard.h"
@@ -23,7 +24,7 @@
 Q_IMPORT_QML_PLUGIN(LibreConnectPlugin)
 
 #ifndef LIBRECONNECT_VERSION
-#define LIBRECONNECT_VERSION "0.9.1"
+#define LIBRECONNECT_VERSION "0.10.2"
 #endif
 
 int main(int argc, char *argv[])
@@ -106,6 +107,7 @@ int main(int argc, char *argv[])
     }
 
     AppSettings appSettings;
+    AiPromptStore promptStore;
     TranslationManager translationManager;
     translationManager.applyLanguage(appSettings.uiLanguage());
 
@@ -116,6 +118,7 @@ int main(int argc, char *argv[])
         {QStringLiteral("initialUrl"), initialUrl},
         {QStringLiteral("instanceGuard"), QVariant::fromValue(&instanceGuard)},
         {QStringLiteral("settingsStore"), QVariant::fromValue(&appSettings)},
+        {QStringLiteral("promptStore"), QVariant::fromValue(&promptStore)},
         {QStringLiteral("translationStore"), QVariant::fromValue(&translationManager)}
     });
 

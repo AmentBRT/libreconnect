@@ -10,10 +10,12 @@ Rectangle {
     required property WebSessionManager webSession
     property var translationManager: null
     property var deepFilterManager: null
+    property var tinyAsrManager: null
     property string feedbackText: ""
     property bool feedbackIsError: false
 
     signal closed()
+    signal managePromptsRequested()
 
     function showFeedback(msg, isError) {
         root.feedbackText = msg
@@ -22,7 +24,15 @@ Rectangle {
 
     color: "#cc05080f"
 
-    Component.onCompleted: root.appSettings.refreshRememberedPdfCount()
+    Accessible.role: Accessible.Dialog
+    Accessible.name: qsTr("LibreConnect Settings")
+
+    function focusPrimaryControl() { closeSettingsBtn.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: {
+        root.appSettings.refreshRememberedPdfCount()
+        if (visible) Qt.callLater(root.focusPrimaryControl)
+    }
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     // Absorb background clicks; clicking dimmed backdrop closes settings
     MouseArea {
@@ -85,6 +95,7 @@ Rectangle {
                     Item { Layout.fillWidth: true }
 
                     AppButton {
+                        id: closeSettingsBtn
                         compact: true
                         text: qsTr("Close")
                         onClicked: root.closed()
@@ -195,7 +206,32 @@ Rectangle {
                     SettingsPlaybackSection {
                         appSettings: root.appSettings
                         deepFilterManager: root.deepFilterManager
+                        tinyAsrManager: root.tinyAsrManager
                         onFeedbackRequested: (msg, isError) => root.showFeedback(msg, isError)
+                    }
+
+                    SettingsSectionCard {
+                        heading: qsTr("AI Study Prompts")
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Customize built-in study presets, create reusable prompt templates, set output language, and configure auto-file threshold.")
+                                color: "#cbd5e1"
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+
+                            AppButton {
+                                compact: true
+                                primary: true
+                                text: qsTr("Manage Prompts...")
+                                onClicked: root.managePromptsRequested()
+                            }
+                        }
                     }
 
                     SettingsServerSection {

@@ -174,7 +174,10 @@ private:
                          const QString &finalUrl,
                          const QString &contentType,
                          const QByteArray &rawData);
-    void saveVerifiedPdfBytes(const QByteArray &pdfData, const QString &fileName, int targetCtId);
+    void saveVerifiedPdfBytes(const QByteArray &pdfData,
+                              const QString &fileName,
+                              int targetCtId,
+                              const QString &detectedExt = QStringLiteral(".pdf"));
 
     QNetworkAccessManager m_nam;
     QNetworkCookieJar *m_cookieJar = nullptr;

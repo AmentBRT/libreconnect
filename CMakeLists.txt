@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.9.1
+    VERSION 0.10.2
     DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )
@@ -144,12 +144,20 @@ qt_add_qml_module(libreconnect_lib
     RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LibreConnect"
     SOURCES
+        src/core/AccessibilityAnnouncer.h
+        src/core/AccessibilityAnnouncer.cpp
+        src/core/AiPromptStore.h
+        src/core/AiPromptStore.cpp
         src/core/AppSettings.h
         src/core/AppSettings.cpp
+        src/core/ExportPathUtils.h
+        src/core/ExportPathUtils.cpp
         src/core/AudioFilterChain.h
         src/core/AudioFilterChain.cpp
         src/core/DeepFilterManager.h
         src/core/DeepFilterManager.cpp
+        src/core/TinyAsrManager.h
+        src/core/TinyAsrManager.cpp
         src/core/FormatUtils.h
         src/core/FormatUtils.cpp
         src/core/DeepLinkParser.h
@@ -167,6 +175,18 @@ qt_add_qml_module(libreconnect_lib
         src/player/TimelineModels.h
         src/player/ChatModel.h
         src/player/ChatModel.cpp
+        src/player/TranscriptModel.h
+        src/player/TranscriptModel.cpp
+        src/player/TranscriptStudyExport.h
+        src/player/TranscriptStudyExport.cpp
+        src/player/TranscriptEngine.h
+        src/player/TranscriptEngine.cpp
+        src/player/LibraryTranscriptSearchModel.h
+        src/player/LibraryTranscriptSearchModel.cpp
+        src/player/BatchTranscriptQueue.h
+        src/player/BatchTranscriptQueue.cpp
+        src/player/SilenceSkipper.h
+        src/player/SilenceSkipper.cpp
         src/player/WhiteboardEngine.h
         src/player/WhiteboardEngine.cpp
         src/player/WhiteboardRenderer.h
@@ -213,6 +233,15 @@ qt_add_qml_module(libreconnect_lib
         src/export/FfmpegPlanBuilder.cpp
         src/export/FfmpegProgressParser.h
         src/export/FfmpegProgressParser.cpp
+        src/export/DeckSlide.h
+        src/export/DeckSlideExtractor.h
+        src/export/DeckSlideExtractor.cpp
+        src/export/ScreenshareSlideDetector.h
+        src/export/ScreenshareSlideDetector.cpp
+        src/export/SlidePostProcessor.h
+        src/export/SlidePostProcessor.cpp
+        src/export/DeckPdfExporter.h
+        src/export/DeckPdfExporter.cpp
         src/export/VideoExporter.h
         src/export/VideoExporter.cpp
     QML_FILES
@@ -225,10 +254,16 @@ qt_add_qml_module(libreconnect_lib
         qml/SpinnerRing.qml
         qml/PlayerOsd.qml
         qml/PlayerOverlays.qml
+        qml/WebcamStageOverlay.qml
         qml/LibraryDialogs.qml
+        qml/LibraryBatchBar.qml
+        qml/LibraryTranscriptSearchView.qml
         qml/LibraryPanel.qml
         qml/PlayerView.qml
         qml/ChatPanel.qml
+        qml/TranscriptPanel.qml
+        qml/PromptManagerDialog.qml
+        qml/RightSidebarPanel.qml
         qml/WebProfileHost.qml
         qml/LiveClassToolbar.qml
         qml/LiveHiddenBridge.qml
@@ -249,6 +284,7 @@ qt_add_qml_module(libreconnect_lib
         qml/SettingsDialog.qml
         qml/BatchDownloadDialog.qml
         qml/ExportDialog.qml
+        qml/SlideCropDialog.qml
 )
 
 target_include_directories(libreconnect_lib
@@ -264,6 +300,7 @@ target_include_directories(libreconnect_lib
 target_compile_definitions(libreconnect_lib
     PUBLIC
         LIBRECONNECT_VERSION="${PROJECT_VERSION}"
+        $<$<CXX_COMPILER_ID:MSVC>:_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR>
 )
 
 target_link_libraries(libreconnect_lib
@@ -297,6 +334,15 @@ if(Qt6WebSockets_FOUND)
 else()
     message(STATUS "LibreConnect: Qt6::WebSockets not found — Native Live Mode will run in Web-only fallback")
 endif()
+
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+    message(STATUS "LibreConnect: ZLIB found — using native streaming gzip decompression")
+    target_link_libraries(libreconnect_lib PUBLIC ZLIB::ZLIB)
+    target_compile_definitions(libreconnect_lib PUBLIC LIBRECONNECT_HAS_ZLIB=1)
+endif()
+
+include(cmake/TinyAsr.cmake)
 
 set(LIBRECONNECT_PLATFORM_SOURCES)
 if(WIN32)

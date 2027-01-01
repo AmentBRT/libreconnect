@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release version tag (e.g. v0.9.1)'
+        description: 'Release version tag (e.g. v0.10.2)'
         required: true
-        default: 'v0.9.1'
+        default: 'v0.10.2'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
             libxcb-xinerama0 libnss3 libnspr4 libasound2 libpulse0 libdbus-1-3 \
             libfontconfig1 libfreetype6 libxtst6 libxcomposite1 libxdamage1 \
-            libxrandr2 libgbm1 libfuse2
+            libxrandr2 libgbm1 libfuse2 zsync zlib1g-dev
 
       - name: Install Qt 6.8.3 (Linux gcc_64 + WebEngine + PDF + WebSockets)
         uses: jurplel/install-qt-action@v4
@@ -52,11 +52,15 @@ jobs:
           arch: 'linux_gcc_64'
           modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel qtserialport'
 
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Configure, Build & Install into AppDir
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX=/usr
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build -j"$(nproc)"
           DESTDIR="$PWD/AppDir" cmake --install build
 
@@ -174,8 +178,13 @@ jobs:
           mkdir -p dist
           TAG="${{ steps.meta.outputs.tag }}"
 
-          ./tools/appimagetool-x86_64.AppImage AppDir "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
-          chmod +x "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
+          APPIMAGE_FILE="LibreConnect-${TAG}-x86_64.AppImage"
+          ./tools/appimagetool-x86_64.AppImage \
+            -u "gh-releases-zsync|amirreza-a2a|libreconnect|latest|LibreConnect-*-x86_64.AppImage.zsync" \
+            AppDir "dist/${APPIMAGE_FILE}"
+          chmod +x "dist/${APPIMAGE_FILE}"
+          mv -f "${APPIMAGE_FILE}.zsync" "dist/${APPIMAGE_FILE}.zsync" 2>/dev/null || true
+          test -f "dist/${APPIMAGE_FILE}.zsync"
 
           PORTABLE_DIR="LibreConnect-${TAG}-linux-x86_64"
           cp -a AppDir "$PORTABLE_DIR"
@@ -238,6 +247,7 @@ jobs:
           name: linux-universal
           path: |
             dist/*.AppImage
+            dist/*.AppImage.zsync
             dist/*-portable.tar.gz
 
   build-linux-deb:
@@ -260,11 +270,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config dpkg-dev fakeroot \
             qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
-            libmpv-dev libgl1-mesa-dev
+            libmpv-dev libgl1-mesa-dev zlib1g-dev
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Configure, Build & Package DEB
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build -j"$(nproc)"
           mkdir -p dist
           (cd build && cpack -G DEB)
@@ -307,13 +320,18 @@ jobs:
           dnf -y install \
             https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-41.noarch.rpm
           dnf -y install \
-            gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build \
+            gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build git curl zlib-devel \
             qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist qt6-qtwebengine-devel \
             qt6-qtwebsockets-devel mpv-libs-devel mesa-libGL-devel
 
+      - name: Install Rust toolchain (for TinyASR)
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - name: Configure, Build & Package RPM
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build -j"$(nproc)"
           mkdir -p dist
           (cd build && cpack -G RPM)
@@ -354,7 +372,7 @@ jobs:
       - name: Install Qt 6, mpv, FFmpeg & build tools
         run: |
           pacman -Syu --noconfirm --needed \
-            base-devel cmake ninja pkgconf \
+            base-devel cmake ninja pkgconf git rust zlib \
             qt6-base qt6-declarative qt6-tools qt6-webengine qt6-websockets \
             mpv ffmpeg hicolor-icon-theme
 
@@ -420,6 +438,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Download & Prepare libmpv SDK (compatible x86_64)
         shell: pwsh
@@ -488,7 +509,7 @@ jobs:
         shell: pwsh
         run: |
           $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot" -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build --parallel
 
       - name: Stage Windows Bundle (Qt + WebEngine + PDF + libmpv + FFmpeg)
@@ -499,7 +520,29 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/libreconnect.exe" "$stage/libreconnect.exe" -Force
 
-          windeployqt.exe --release --qmldir qml --no-translations --compiler-runtime "$stage/libreconnect.exe"
+          windeployqt.exe --release --qmldir qml --no-translations "$stage/libreconnect.exe"
+
+          # Bundle matching MSVC x64 CRT runtime DLLs alongside libreconnect.exe (fixes Issue #2)
+          $crtDir = $null
+          if ($env:VCToolsRedistDir -and (Test-Path $env:VCToolsRedistDir)) {
+            $crtDir = Get-ChildItem -Path $env:VCToolsRedistDir -Directory -Filter "Microsoft.VC14*.CRT" -Recurse |
+              Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|spectre' } |
+              Select-Object -First 1
+          }
+          if (-not $crtDir) {
+            $crtDir = Get-ChildItem -Path "${env:ProgramFiles}\Microsoft Visual Studio" -Directory -Filter "Microsoft.VC14*.CRT" -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match '\\x64\\' -and $_.FullName -notmatch 'onecore|spectre' } |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $crtDir) { throw "Could not locate x64 MSVC CRT redistributable directory" }
+          Write-Host "Bundling MSVC CRT DLLs from: $($crtDir.FullName)"
+          foreach ($dll in @("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll")) {
+            $srcDll = Join-Path $crtDir.FullName $dll
+            if (Test-Path $srcDll) {
+              Copy-Item $srcDll "$stage/$dll" -Force
+            }
+          }
+          Write-Host ("Bundled msvcp140.dll version: " + (Get-Item "$stage/msvcp140.dll").VersionInfo.FileVersion)
 
           $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
           if (-not $mpvDll) { throw "libmpv-2.dll not found" }
@@ -508,7 +551,7 @@ jobs:
           Copy-Item "deps/ffprobe.exe" "$stage/ffprobe.exe" -Force
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
+          foreach ($req in @("libreconnect.exe", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
             if (-not (Test-Path "$stage/$req")) {
               throw "Missing required bundled binary: $req"
             }
@@ -559,7 +602,7 @@ jobs:
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
             $smokeCases = @(
-              @{ Exe = "$stageCopy\CoreTests.exe"; Log = "$stageCopy\smoke-core.log"; Args = "testBundledModelExtraction testTranslationManagerAndLanguageSettings" },
+              @{ Exe = "$stageCopy\CoreTests.exe"; Log = "$stageCopy\smoke-core.log"; Args = "testBundledModelExtraction testTranslationManagerAndLanguageSettings testTinyAsrManagerAndCAbi" },
               @{ Exe = "$stageCopy\PlayerTests.exe"; Log = "$stageCopy\smoke-player.log"; Args = "testFlvNativeProbeAndNestedZipOpen testUnicodePersianZipPathExtraction" }
             )
             foreach ($case in $smokeCases) {
@@ -654,8 +697,8 @@ jobs:
             - **ویندوز (پرتابل):** فایل `*-win64-portable.zip` را اکسترکت کرده و `libreconnect.exe` را اجرا کنید.
             - **لینوکس — همهٔ توزیع‌ها (بدون نیاز به نصب پیش‌نیاز):**
               ```bash
-              chmod +x LibreConnect-*-linux-x86_64.AppImage
-              ./LibreConnect-*-linux-x86_64.AppImage
+              chmod +x LibreConnect-*-x86_64.AppImage
+              ./LibreConnect-*-x86_64.AppImage
               ```
             - **لینوکس پرتابل (بدون FUSE):** فایل `*-linux-x86_64-portable.tar.gz` را اکسترکت کرده و `./run-libreconnect.sh` را اجرا کنید.
             - **اوبونتو ۲۴.۰۴ (`.deb`):**

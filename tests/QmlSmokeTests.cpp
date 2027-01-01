@@ -28,15 +28,21 @@
 #include <functional>
 #include <memory>
 
+#include "AccessibilityAnnouncer.h"
 #include "AppSettings.h"
 #include "ChatModel.h"
 #include "DeepFilterManager.h"
+#include "TinyAsrManager.h"
+#include "BatchTranscriptQueue.h"
+#include "LibraryTranscriptSearchModel.h"
+#include "TranscriptEngine.h"
 #include "LibraryModel.h"
 #include "LiveRoomClient.h"
 #include "RecordingQueueModel.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
 #include "TranslationManager.h"
+#include "DeckPdfExporter.h"
 #include "VideoExporter.h"
 #include "WebSessionManager.h"
 #include "WhiteboardEngine.h"
@@ -95,6 +101,7 @@ private slots:
     void testPhase2BInteractiveContracts();
     void testLanguagePickerAndLiveSwitch();
     void testSbuRecordingToolbarAndScannerJs();
+    void testAccessibilityControlsAndKeyboardNavigation();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -307,12 +314,18 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
 
     AppSettings appSettings;
     DeepFilterManager deepFilterManager;
+    TinyAsrManager tinyAsrManager;
+    TranscriptEngine transcriptEngine;
     LibraryModel libraryModel;
     libraryModel.setDownloadsDir(dlDir.path());
     TimelineEngine timelineEngine;
     WebSessionManager webSession;
     webSession.setDownloadsDir(dlDir.path());
     VideoExporter exporter;
+    DeckPdfExporter deckPdfExporter;
+    LibraryTranscriptSearchModel transcriptSearchModel;
+    transcriptSearchModel.setLibraryModel(&libraryModel);
+    BatchTranscriptQueue batchTranscriptQueue;
 
     QQmlEngine engine;
 
@@ -355,6 +368,16 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("value"), 80.0}
     });
     auto spinnerRing = instantiate(QStringLiteral("SpinnerRing.qml"), {});
+    auto libraryBatchBar = instantiate(QStringLiteral("LibraryBatchBar.qml"), {
+        {QStringLiteral("width"), 280},
+        {QStringLiteral("batchQueue"), QVariant::fromValue(&batchTranscriptQueue)}
+    });
+    auto libraryTranscriptSearchView = instantiate(QStringLiteral("LibraryTranscriptSearchView.qml"), {
+        {QStringLiteral("width"), 280},
+        {QStringLiteral("height"), 400},
+        {QStringLiteral("searchModel"), QVariant::fromValue(&transcriptSearchModel)},
+        {QStringLiteral("canBatchTranscribe"), true}
+    });
     auto downloadBanner = instantiate(QStringLiteral("DownloadBanner.qml"), {
         {QStringLiteral("width"), 800},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
@@ -378,7 +401,8 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
     auto settingsPlaybackSection = instantiate(QStringLiteral("SettingsPlaybackSection.qml"), {
         {QStringLiteral("width"), 560},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
-        {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)}
+        {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)}
     });
     auto settingsServerSection = instantiate(QStringLiteral("SettingsServerSection.qml"), {
         {QStringLiteral("width"), 560},
@@ -394,15 +418,18 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("height"), 760},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
         {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
     });
     auto exportDialog = instantiate(QStringLiteral("ExportDialog.qml"), {
         {QStringLiteral("width"), 1024},
         {QStringLiteral("height"), 760},
         {QStringLiteral("exporter"), QVariant::fromValue(&exporter)},
+        {QStringLiteral("deckPdfExporter"), QVariant::fromValue(&deckPdfExporter)},
         {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
         {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
     });
     auto batchDialog = instantiate(QStringLiteral("BatchDownloadDialog.qml"), {
@@ -415,6 +442,25 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("height"), 600},
         {QStringLiteral("chatModel"), QVariant::fromValue(timelineEngine.chatModel())}
     });
+    auto transcriptPanel = instantiate(QStringLiteral("TranscriptPanel.qml"), {
+        {QStringLiteral("width"), 320},
+        {QStringLiteral("height"), 600},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
+        {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
+        {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)}
+    });
+    auto rightSidebarPanel = instantiate(QStringLiteral("RightSidebarPanel.qml"), {
+        {QStringLiteral("width"), 320},
+        {QStringLiteral("height"), 600},
+        {QStringLiteral("chatModel"), QVariant::fromValue(timelineEngine.chatModel())},
+        {QStringLiteral("transcriptEngine"), QVariant::fromValue(&transcriptEngine)},
+        {QStringLiteral("tinyAsrManager"), QVariant::fromValue(&tinyAsrManager)},
+        {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
+        {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)}
+    });
+    QVERIFY(transcriptPanel != nullptr);
+    QVERIFY(rightSidebarPanel != nullptr);
     auto playerOsd = instantiate(QStringLiteral("PlayerOsd.qml"), {});
     auto playerOverlays = instantiate(QStringLiteral("PlayerOverlays.qml"), {
         {QStringLiteral("width"), 800},
@@ -1796,10 +1842,13 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
         // FileDialog nameFilters must never contain Unicode BiDi control characters (breaks xdg-desktop-portal glob parsing)
         const QStringList faFileFilters = {
             QCoreApplication::translate("Main", "ZIP files (*.zip *.ZIP)"),
+            QCoreApplication::translate("Main", "Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)"),
             QCoreApplication::translate("Main", "PDF files (*.pdf *.PDF)"),
+            QCoreApplication::translate("Main", "PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)"),
             QCoreApplication::translate("Main", "All files (*)"),
             QCoreApplication::translate("ExportDialog", "M4A audio (*.m4a)"),
             QCoreApplication::translate("ExportDialog", "MP4 video (*.mp4)"),
+            QCoreApplication::translate("ExportDialog", "PDF document (*.pdf)"),
             QCoreApplication::translate("ExportDialog", "All files (*)")
         };
         for (const QString &flt : faFileFilters) {
@@ -1988,6 +2037,280 @@ void QmlSmokeTests::testSbuRecordingToolbarAndScannerJs()
     QCOMPARE(transRes.property(QStringLiteral("goodDeep")).toString(),
              QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?pbmode=offline&html-view=true&session=breez_dl_77"));
     QVERIFY(transRes.property(QStringLiteral("liveSuppressed")).toString().isEmpty());
+}
+
+
+void QmlSmokeTests::testAccessibilityControlsAndKeyboardNavigation()
+{
+    {
+        QMutexLocker locker(&capturedLog().mutex);
+        capturedLog().runtimeErrors.clear();
+    }
+    g_prevHandler = qInstallMessageHandler(qmlSmokeMessageHandler);
+    auto restoreHandler = qScopeGuard([]() {
+        qInstallMessageHandler(g_prevHandler);
+        g_prevHandler = nullptr;
+    });
+
+    AppSettings appSettings;
+    DeepFilterManager deepFilterManager;
+    TinyAsrManager tinyAsrManager;
+    TranscriptEngine transcriptEngine;
+    TimelineEngine timelineEngine;
+    WebSessionManager webSession;
+    VideoExporter exporter;
+
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("testTimeline"), &timelineEngine);
+    engine.rootContext()->setContextProperty(QStringLiteral("testTranscript"), &transcriptEngine);
+    engine.rootContext()->setContextProperty(QStringLiteral("testTinyAsr"), &tinyAsrManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("testAppSettings"), &appSettings);
+    engine.rootContext()->setContextProperty(QStringLiteral("testDeepFilter"), &deepFilterManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("testWebSession"), &webSession);
+    engine.rootContext()->setContextProperty(QStringLiteral("testExporter"), &exporter);
+
+    const QByteArray qmlSrc = QByteArrayLiteral(
+        "import QtQuick\n"
+        "import QtQuick.Controls.Basic\n"
+        "import LibreConnect\n"
+        "ApplicationWindow {\n"
+        "    id: win\n"
+        "    width: 960\n"
+        "    height: 700\n"
+        "    visible: true\n"
+        "    property int buttonClicks: 0\n"
+        "    property double lastSeek: -1\n"
+        "    property bool toggleVal: false\n"
+        "    property alias announcer: a11y\n"
+        "    property alias testBtn: btn\n"
+        "    property alias testToggle: toggleRow\n"
+        "    property alias testTimelineSlider: tSlider\n"
+        "    property alias testVolumeSlider: vSlider\n"
+        "    property alias testInput: inputField\n"
+        "    property alias testSidebar: sidebar\n"
+        "    property alias testExportDlg: exportDlg\n"
+        "    AccessibilityAnnouncer { id: a11y }\n"
+        "    Column {\n"
+        "        spacing: 8\n"
+        "        AppButton {\n"
+        "            id: btn\n"
+        "            text: 'Play Class'\n"
+        "            onClicked: win.buttonClicks += 1\n"
+        "        }\n"
+        "        SettingsToggleRow {\n"
+        "            id: toggleRow\n"
+        "            width: 400\n"
+        "            title: 'Auto Record'\n"
+        "            subtitle: 'Record live classes automatically'\n"
+        "            checked: win.toggleVal\n"
+        "            onToggled: (v) => win.toggleVal = v\n"
+        "        }\n"
+        "        TimelineSlider {\n"
+        "            id: tSlider\n"
+        "            width: 400\n"
+        "            from: 0\n"
+        "            to: 120\n"
+        "            value: 30\n"
+        "            onScrubFinished: (sec) => { win.lastSeek = sec }\n"
+        "        }\n"
+        "        VolumeSlider {\n"
+        "            id: vSlider\n"
+        "            width: 120\n"
+        "            value: 50\n"
+        "        }\n"
+        "        TextInput {\n"
+        "            id: inputField\n"
+        "            width: 200\n"
+        "            height: 28\n"
+        "            text: 'search'\n"
+        "            activeFocusOnTab: true\n"
+        "            Accessible.role: Accessible.EditableText\n"
+        "            Accessible.name: 'Search field'\n"
+        "        }\n"
+        "        RightSidebarPanel {\n"
+        "            id: sidebar\n"
+        "            width: 300\n"
+        "            height: 260\n"
+        "            chatModel: testTimeline.chatModel\n"
+        "            transcriptEngine: testTranscript\n"
+        "            tinyAsrManager: testTinyAsr\n"
+        "            timelineEngine: testTimeline\n"
+        "            appSettings: testAppSettings\n"
+        "        }\n"
+        "    }\n"
+        "    ExportDialog {\n"
+        "        id: exportDlg\n"
+        "        visible: false\n"
+        "        anchors.fill: parent\n"
+        "        exporter: testExporter\n"
+        "        timelineEngine: testTimeline\n"
+        "        appSettings: testAppSettings\n"
+        "        deepFilterManager: testDeepFilter\n"
+        "        transcriptEngine: testTranscript\n"
+        "        webSession: testWebSession\n"
+        "    }\n"
+        "}\n");
+
+    QQmlComponent comp(&engine);
+    comp.setData(qmlSrc, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestA11yHost.qml")));
+    QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+    std::unique_ptr<QObject> winObj(comp.create());
+    QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(winObj.get());
+    QVERIFY(window != nullptr);
+    QCoreApplication::processEvents();
+    QTest::qWait(30);
+
+    auto *a11y = winObj->property("announcer").value<AccessibilityAnnouncer *>();
+    auto *btn = winObj->property("testBtn").value<QQuickItem *>();
+    auto *toggleRow = winObj->property("testToggle").value<QQuickItem *>();
+    auto *tSlider = winObj->property("testTimelineSlider").value<QQuickItem *>();
+    auto *vSlider = winObj->property("testVolumeSlider").value<QQuickItem *>();
+    auto *inputField = winObj->property("testInput").value<QQuickItem *>();
+    auto *sidebar = winObj->property("testSidebar").value<QQuickItem *>();
+    auto *exportDlg = winObj->property("testExportDlg").value<QQuickItem *>();
+
+    QVERIFY(a11y && btn && toggleRow && tSlider && vSlider && inputField && sidebar && exportDlg);
+
+    // 1) AppButton keyboard accessibility + focus introspection
+    QVERIFY(btn->activeFocusOnTab());
+    QVERIFY(btn->property("consumesSpaceKey").toBool());
+    QVERIFY(a11y->itemConsumesSpaceKey(btn));
+    QVERIFY(!a11y->itemConsumesTextInput(btn));
+    btn->forceActiveFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window, Qt::Key_Return);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("buttonClicks").toInt(), 1);
+
+    // 2) SettingsToggleRow keyboard toggle with Space and Return
+    QQuickItem *toggleSwitch = nullptr;
+    for (QQuickItem *child : toggleRow->findChildren<QQuickItem *>()) {
+        if (child->activeFocusOnTab() && child->property("consumesSpaceKey").toBool()) {
+            toggleSwitch = child;
+            break;
+        }
+    }
+    QVERIFY(toggleSwitch != nullptr);
+    QVERIFY(a11y->itemConsumesSpaceKey(toggleSwitch));
+    toggleSwitch->forceActiveFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window, Qt::Key_Space);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("toggleVal").toBool(), true);
+    QTest::keyClick(window, Qt::Key_Return);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("toggleVal").toBool(), false);
+
+    // 3) TimelineSlider keyboard seeking (Right, Left, Shift+Right, Home, End)
+    QVERIFY(tSlider->activeFocusOnTab());
+    QVERIFY(tSlider->property("consumesArrowKeys").toBool());
+    QVERIFY(a11y->itemConsumesArrowKeys(tSlider));
+    tSlider->forceActiveFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window, Qt::Key_Right);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("lastSeek").toDouble(), 35.0);
+    QTest::keyClick(window, Qt::Key_Left);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("lastSeek").toDouble(), 30.0);
+    QTest::keyClick(window, Qt::Key_Right, Qt::ShiftModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("lastSeek").toDouble(), 60.0);
+    QTest::keyClick(window, Qt::Key_End);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("lastSeek").toDouble(), 120.0);
+    QTest::keyClick(window, Qt::Key_Home);
+    QCoreApplication::processEvents();
+    QCOMPARE(winObj->property("lastSeek").toDouble(), 0.0);
+
+    // 4) VolumeSlider keyboard adjustment
+    QVERIFY(vSlider->activeFocusOnTab());
+    QVERIFY(vSlider->property("consumesArrowKeys").toBool());
+    QVERIFY(a11y->itemConsumesArrowKeys(vSlider));
+    vSlider->forceActiveFocus();
+    QCoreApplication::processEvents();
+    QTest::keyClick(window, Qt::Key_Right);
+    QCoreApplication::processEvents();
+    QCOMPARE(vSlider->property("value").toDouble(), 55.0);
+    QTest::keyClick(window, Qt::Key_Left);
+    QCoreApplication::processEvents();
+    QCOMPARE(vSlider->property("value").toDouble(), 50.0);
+
+    // 5) TextInput focus guard detection
+    QVERIFY(a11y->itemConsumesTextInput(inputField));
+    QVERIFY(a11y->itemConsumesSpaceKey(inputField));
+    QVERIFY(a11y->itemConsumesArrowKeys(inputField));
+
+    // 6) RightSidebarPanel focusPrimaryControl() moves activeFocus inside sidebar
+    QVERIFY(QMetaObject::invokeMethod(sidebar, "focusPrimaryControl"));
+    QCoreApplication::processEvents();
+    QQuickItem *focusedInSidebar = window->activeFocusItem();
+    QVERIFY(focusedInSidebar != nullptr);
+    bool isChildOfSidebar = false;
+    for (QQuickItem *p = focusedInSidebar; p != nullptr; p = p->parentItem()) {
+        if (p == sidebar) {
+            isChildOfSidebar = true;
+            break;
+        }
+    }
+    QVERIFY2(isChildOfSidebar, "RightSidebarPanel.focusPrimaryControl() did not focus a child inside sidebar");
+
+    // 7) ExportDialog opens and focuses a control inside dialog
+    exportDlg->setProperty("visible", true);
+    QCoreApplication::processEvents();
+    QTest::qWait(20);
+    QQuickItem *focusedInDlg = window->activeFocusItem();
+    QVERIFY(focusedInDlg != nullptr);
+    bool isChildOfDlg = false;
+    for (QQuickItem *p = focusedInDlg; p != nullptr; p = p->parentItem()) {
+        if (p == exportDlg) {
+            isChildOfDlg = true;
+            break;
+        }
+    }
+    QVERIFY2(isChildOfDlg, qPrintable(QStringLiteral("ExportDialog did not move focus inside dialog on open; focused=%1 text=%2").arg(QString::fromLatin1(focusedInDlg->metaObject()->className()), focusedInDlg->property("text").toString())));
+
+    // 8) Switch ExportDialog to PDF preset and verify PDF options render cleanly without runtime errors
+    QVERIFY(QMetaObject::invokeMethod(exportDlg, "selectPreset", Q_ARG(QVariant, QStringLiteral("pdf"))));
+    QCoreApplication::processEvents();
+    QCOMPARE(exportDlg->property("selectedPreset").toString(), QStringLiteral("pdf"));
+    QVERIFY(exportDlg->property("isPdfPreset").toBool());
+    exportDlg->setProperty("optPdfSensitivity", QStringLiteral("conservative"));
+    exportDlg->setProperty("optPdfDeduplicate", false);
+    QCoreApplication::processEvents();
+    QCOMPARE(exportDlg->property("optPdfSensitivity").toString(), QStringLiteral("conservative"));
+    QCOMPARE(exportDlg->property("optPdfDeduplicate").toBool(), false);
+
+    // 9) SlideCropDialog instantiates, clamps crop coordinates, and closes cleanly
+    {
+        DeckPdfExporter cropDeckPdfExporter;
+        TimelineEngine cropTimeline;
+        QQmlComponent cropComp(&engine, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/SlideCropDialog.qml")));
+        QVERIFY2(cropComp.isReady(), qPrintable(cropComp.errorString()));
+        std::unique_ptr<QObject> cropObj(cropComp.createWithInitialProperties({
+            {QStringLiteral("width"), 960},
+            {QStringLiteral("height"), 700},
+            {QStringLiteral("deckPdfExporter"), QVariant::fromValue(&cropDeckPdfExporter)},
+            {QStringLiteral("timelineEngine"), QVariant::fromValue(&cropTimeline)}
+        }));
+        QVERIFY2(cropObj != nullptr, qPrintable(cropComp.errorString()));
+        QVERIFY(QMetaObject::invokeMethod(cropObj.get(), "setNormalizedCrop",
+                                          Q_ARG(QVariant, 0.15), Q_ARG(QVariant, 0.12),
+                                          Q_ARG(QVariant, 0.70), Q_ARG(QVariant, 0.80)));
+        QCoreApplication::processEvents();
+        QVERIFY(cropObj->property("hasCrop").toBool());
+        QVERIFY(qAbs(cropObj->property("cropW").toDouble() - 0.70) < 0.001);
+        QVERIFY(QMetaObject::invokeMethod(cropObj.get(), "setNormalizedCrop",
+                                          Q_ARG(QVariant, 0.0), Q_ARG(QVariant, 0.0),
+                                          Q_ARG(QVariant, 1.0), Q_ARG(QVariant, 1.0)));
+        QVERIFY(!cropObj->property("hasCrop").toBool());
+    }
+
+    QMutexLocker locker(&capturedLog().mutex);
+    QVERIFY2(capturedLog().runtimeErrors.isEmpty(),
+             qPrintable(capturedLog().runtimeErrors.join(QLatin1Char('\n'))));
 }
 
 QTEST_MAIN(QmlSmokeTests)

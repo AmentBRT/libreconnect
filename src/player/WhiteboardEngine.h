@@ -22,8 +22,10 @@ namespace LibreConnect {
 struct ContentInfo {
     int ctId = -1;
     QString name;
-    QString type; // e.g., "pdf2swf" or "whiteboard"
+    QString type; // e.g., "pdf2swf", "producer-hybrid", or "whiteboard"
     QString downloadUrl;
+    double contentWidth = 0.0;
+    double contentHeight = 0.0;
 };
 
 struct WbShape {
@@ -45,7 +47,7 @@ struct WbShape {
 };
 
 struct PdfViewState {
-    int pageNum = 0;       // tPgNum (0-based top visible page)
+    int pageNum = 0;       // tPgNum (0-based top visible page / PowerPoint slideIndex)
     int bottomPageNum = 0; // bPgNum (0-based bottom visible page)
     double topPct = 0.0;   // tPgPct [0..1]
     double bottomPct = 1.0;// bPgPct [0..1]
@@ -74,6 +76,9 @@ struct ContentEvent {
     double nativeHeight = 600.0;
 
     PdfViewState pdfState;
+    QString slideTitle;
+    bool hasSlideTitle = false;
+
     WbShape shape;
     QString shapeId;
 
@@ -90,7 +95,7 @@ struct ParsedWhiteboardData {
     QHash<int, ContentInfo> catalog;
     QVector<ContentEvent> events;
     QVariantList contentSections;
-    QVector<int> pdfCtIds; // distinct ctIds of type pdf2swf used in this recording
+    QVector<int> pdfCtIds; // distinct ctIds of slide documents (pdf2swf, producer-hybrid) used in this recording
     int pdfEventCount = 0;
     int whiteboardEventCount = 0;
 };
@@ -135,12 +140,15 @@ class WhiteboardEngine : public QObject
     Q_PROPERTY(int currentCtId READ currentCtId NOTIFY frameChanged)
     Q_PROPERTY(QString currentContentName READ currentContentName NOTIFY frameChanged)
     Q_PROPERTY(bool currentContentIsPdf READ currentContentIsPdf NOTIFY frameChanged)
+    Q_PROPERTY(bool currentContentIsPowerPoint READ currentContentIsPowerPoint NOTIFY frameChanged)
+    Q_PROPERTY(QString currentSlideTitle READ currentSlideTitle NOTIFY frameChanged)
     Q_PROPERTY(int currentPdfPage READ currentPdfPage NOTIFY frameChanged)
     Q_PROPERTY(int currentWbPage READ currentWbPage NOTIFY frameChanged)
     Q_PROPERTY(int activeShapeCount READ activeShapeCount NOTIFY frameChanged)
 
-    // Active-PDF-aware properties (automatically reflect whichever PDF ctId is currently on screen)
+    // Active-document-aware properties (automatically reflect whichever PDF/PowerPoint ctId is currently on screen)
     Q_PROPERTY(QString expectedPdfName READ expectedPdfName NOTIFY pdfStateChanged)
+    Q_PROPERTY(bool expectedPdfIsPowerPoint READ expectedPdfIsPowerPoint NOTIFY pdfStateChanged)
     Q_PROPERTY(QString expectedPdfDownloadUrl READ expectedPdfDownloadUrl NOTIFY pdfStateChanged)
     Q_PROPERTY(bool pdfLoading READ pdfLoading NOTIFY pdfStateChanged)
     Q_PROPERTY(bool pdfLoaded READ pdfLoaded NOTIFY pdfStateChanged)
@@ -153,6 +161,7 @@ class WhiteboardEngine : public QObject
     Q_PROPERTY(int promptTargetPdfCtId READ promptTargetPdfCtId NOTIFY pdfStateChanged)
     Q_PROPERTY(QString promptTargetPdfName READ promptTargetPdfName NOTIFY pdfStateChanged)
     Q_PROPERTY(QString promptTargetPdfDownloadUrl READ promptTargetPdfDownloadUrl NOTIFY pdfStateChanged)
+    Q_PROPERTY(bool promptTargetIsPowerPoint READ promptTargetIsPowerPoint NOTIFY pdfStateChanged)
     Q_PROPERTY(QString systemSearchMessage READ systemSearchMessage NOTIFY pdfStateChanged)
     Q_PROPERTY(QVariantList contentSections READ contentSections NOTIFY contentChanged)
 
@@ -175,11 +184,14 @@ public:
     int currentCtId() const { return m_currentCtId; }
     QString currentContentName() const;
     bool currentContentIsPdf() const;
+    bool currentContentIsPowerPoint() const;
+    QString currentSlideTitle() const { return m_currentSlideTitle; }
     int currentPdfPage() const { return m_currentPdfState.pageNum + 1; }
     int currentWbPage() const { return m_currentWbPage + 1; }
     int activeShapeCount() const { return static_cast<int>(m_activeShapes.size()); }
 
     QString expectedPdfName() const;
+    bool expectedPdfIsPowerPoint() const;
     QString expectedPdfDownloadUrl() const;
     bool pdfLoading() const;
     bool pdfLoaded() const;
@@ -192,6 +204,7 @@ public:
     int promptTargetPdfCtId() const;
     QString promptTargetPdfName() const;
     QString promptTargetPdfDownloadUrl() const;
+    bool promptTargetIsPowerPoint() const;
     QString systemSearchMessage() const { return m_systemSearchMessage; }
     QVariantList contentSections() const { return m_contentSections; }
 
@@ -213,6 +226,10 @@ signals:
     void missingPdfsDetected();
 
 private:
+    static bool isPowerPointFileName(const QString &fileName);
+    static bool isPowerPointContent(const LibreConnect::ContentInfo &info);
+    static bool isSlideDocumentContent(const LibreConnect::ContentInfo &info);
+
     static void parseContentCatalog(const QString &xmlPath, QHash<int, LibreConnect::ContentInfo> &catalogOut);
     static void parseFtContentXml(const QString &xmlPath,
                                   const QDateTime &globalT0,
@@ -221,12 +238,15 @@ private:
                                   int &wbEventsOut);
     const LibreConnect::PdfDocSlot *findSlot(int ctId) const noexcept;
     void loadRememberedPdfsOnly();
+    void loadPdfFileIntoSlot(int ctId, quint64 gen, const QString &pdfPath, const QString &displayFileName);
+    void loadPresenterZipIntoSlot(int ctId, quint64 gen, const QString &zipPath, const QString &displayFileName);
     void cancelAllPdfProcesses();
     void cancelPdfProcessFor(int ctId);
     void requestPdfPageAsync(int ctId, int pageIdx) const;
     void cacheRenderedPage(LibreConnect::PdfDocSlot &slot, int pageIdx, const QImage &img) const;
     int resolveTargetPdfCtId(int requestedCtId = -1) const;
     static QString findPdftoppmExecutable();
+    static QString findLibreOfficeExecutable();
 
     static QDateTime parseStartTime(const QString &xmlPath);
     static LibreConnect::PdfViewState parseMemento(const QString &memento);
@@ -253,6 +273,7 @@ private:
     double m_nativeWidth = 800.0;
     double m_nativeHeight = 600.0;
     LibreConnect::PdfViewState m_currentPdfState;
+    QString m_currentSlideTitle;
     bool m_pointerVisible = false;
     double m_pointerX = 50.0;
     double m_pointerY = 50.0;
@@ -260,6 +281,8 @@ private:
     // Per (ctId, wbPage) -> map of shapeId -> WbShape
     QHash<QPair<int, int>, QHash<QString, LibreConnect::WbShape>> m_pages;
     QHash<int, int> m_lastWbPagePerCt;
+    QHash<int, LibreConnect::PdfViewState> m_lastPdfStatePerCt;
+    QHash<int, QString> m_lastSlideTitlePerCt;
     QVector<LibreConnect::WbShape> m_activeShapes;
     bool m_synchronousPdfRender = false;
 };

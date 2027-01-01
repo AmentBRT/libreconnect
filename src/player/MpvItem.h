@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QQuickFramebufferObject>
 #include <QString>
 #include <QStringList>
@@ -63,6 +64,7 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterChanged)
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
     Q_PROPERTY(bool liveMode READ liveMode WRITE setLiveMode NOTIFY liveModeChanged)
+    Q_PROPERTY(bool videoOnlyFollower READ videoOnlyFollower WRITE setVideoOnlyFollower NOTIFY videoOnlyFollowerChanged)
 
 public:
     struct MpvHandleDeleter {
@@ -95,8 +97,15 @@ public:
     QString activeTracksText() const { return m_activeTracksText; }
     bool liveMode() const { return m_liveMode; }
     void setLiveMode(bool live);
+    bool videoOnlyFollower() const { return m_videoOnlyFollower; }
+    void setVideoOnlyFollower(bool follower);
 
     Q_INVOKABLE void loadFromTimeline(TimelineEngine *engine);
+    Q_INVOKABLE void loadWebcamFromTimeline(TimelineEngine *engine,
+                                            double initialPositionSec = 0.0,
+                                            bool initialPlaying = false,
+                                            double initialSpeed = 1.0);
+    Q_INVOKABLE void syncExternalClock(double positionSec, bool playing, double speed, bool forceSeek = false);
     Q_INVOKABLE void loadLiveVideo(const QString &url);
     Q_INVOKABLE void syncLiveAudioUrls(const QStringList &urls);
     Q_INVOKABLE void stopLive();
@@ -134,12 +143,15 @@ signals:
     void deepFilterChanged();
     void activeTracksTextChanged();
     void liveModeChanged();
+    void videoOnlyFollowerChanged();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
 
 private slots:
     void onMasterTick();
+    void onVideoMpvWakeup();
+    void onRenderContextReady();
     void doUpdate();
 
 private:
@@ -158,7 +170,19 @@ private:
         bool filterApplied = false;
     };
 
+    struct WakeupContext {
+        WakeupContext(MpvItem *it, std::shared_ptr<std::atomic<bool>> al)
+            : item(it)
+            , alive(std::move(al))
+        {
+        }
+        QPointer<MpvItem> item;
+        std::shared_ptr<std::atomic<bool>> alive;
+        std::atomic<bool> pending{false};
+    };
+
     static void onMpvRenderUpdate(void *ctx);
+    static void onMpvWakeup(void *ctx);
     void drainMpvEvents(mpv_handle *h, bool isAudioHandle = false);
     static void applyLiveOptions(mpv_handle *h);
     UniqueMpvHandle createHeadlessAudioMpv(bool live = false) const;
@@ -192,9 +216,11 @@ private:
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);
     void seekHandle(mpv_handle *h, double sec);
 
-    // Declared before mpv handles so handles are always destroyed before temp dir is released
+    // Declared before mpv handles so handles are always destroyed before temp dir & wakeup context
     std::shared_ptr<QTemporaryDir> m_tempDir;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> m_renderContextReady = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<WakeupContext> m_videoWakeupCtx;
     std::shared_ptr<mpv_handle> m_videoMpv;
 
     QTimer m_tickTimer;
@@ -205,6 +231,9 @@ private:
     QVector<LibreConnect::MediaSegment> m_videoSegments;
     int m_activeVideoIndex = -1;
     bool m_videoPaused = true;
+    bool m_videoFileLoaded = false;
+    bool m_hasPendingVideoSeek = false;
+    bool m_pendingVideoLoad = false;
     qint64 m_lastVideoSeekMs = 0;
     double m_videoAppliedSpeed = 1.0;
     bool m_videoSpeedNudged = false;
@@ -225,6 +254,7 @@ private:
     bool m_ladspaRuntimeFailed = false;
     qint64 m_lastFallbackMs = -10000;
     bool m_liveMode = false;
+    bool m_videoOnlyFollower = false;
     bool m_liveVideoOptionsApplied = false;
     QString m_liveVideoUrl;
     QString m_activeTracksText;

@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "TimelineEngine.h"
+#include "TranscriptEngine.h"
 
 class VideoExporter : public QObject
 {
@@ -56,9 +57,17 @@ public:
                                  int voiceEnhanceMode,
                                  bool includeChatSubtitles,
                                  bool darkBoard,
-                                 bool followPdfZoom);
+                                 bool followPdfZoom,
+                                 bool includeSpeechSubtitles = false,
+                                 TranscriptEngine *transcriptEngine = nullptr,
+                                 double trimStartSec = 0.0,
+                                 double trimEndSec = 0.0,
+                                 bool trimSilence = false,
+                                 const QString &webcamLayout = QStringLiteral("pip_br"));
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE QString urlToLocalPath(const QString &pathOrUrl) const;
+    Q_INVOKABLE double parseTimestampText(const QString &text) const;
+    Q_INVOKABLE QString formatTimestampText(double seconds) const;
     Q_INVOKABLE void resetStatus();
     Q_INVOKABLE void openOutputFolder() const;
     Q_INVOKABLE void openOutputFile() const;

@@ -83,10 +83,14 @@ double probeWithFfprobe(const QString &ffprobeExe, const QString &flvPath, bool 
     proc.start(ffprobeExe,
                {QStringLiteral("-v"),
                 QStringLiteral("error"),
+                QStringLiteral("-analyzeduration"),
+                QStringLiteral("20M"),
+                QStringLiteral("-probesize"),
+                QStringLiteral("20M"),
                 QStringLiteral("-show_entries"),
-                QStringLiteral("format=duration:stream=codec_type"),
+                QStringLiteral("format=duration:stream=codec_type,codec_name,channels,sample_rate"),
                 QStringLiteral("-of"),
-                QStringLiteral("default=noprint_wrappers=1"),
+                QStringLiteral("default=noprint_wrappers=0"),
                 flvPath});
     if (!proc.waitForStarted(3000)
         || !proc.waitForFinished(15000)
@@ -97,20 +101,62 @@ double probeWithFfprobe(const QString &ffprobeExe, const QString &flvPath, bool 
     }
 
     double duration = 0.0;
+    bool inStream = false;
+    QString codecType;
+    QString codecName;
+    int channels = 0;
+    int sampleRate = 0;
+
+    auto flushStream = [&]() {
+        const bool validCodec = !codecName.isEmpty()
+            && codecName.compare(QLatin1String("none"), Qt::CaseInsensitive) != 0
+            && codecName.compare(QLatin1String("unknown"), Qt::CaseInsensitive) != 0;
+        if (codecType == QLatin1String("audio") && validCodec && (channels > 0 || sampleRate > 0)) {
+            hasAudioOut = true;
+        } else if (codecType == QLatin1String("video") && validCodec) {
+            hasVideoOut = true;
+        }
+        codecType.clear();
+        codecName.clear();
+        channels = 0;
+        sampleRate = 0;
+    };
+
     const QString output = QString::fromUtf8(proc.readAllStandardOutput());
     const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString &line : lines) {
-        if (line.startsWith(QStringLiteral("codec_type=audio"))) {
-            hasAudioOut = true;
-        } else if (line.startsWith(QStringLiteral("codec_type=video"))) {
-            hasVideoOut = true;
-        } else if (line.startsWith(QStringLiteral("duration="))) {
+    for (const QString &rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line == QLatin1String("[STREAM]")) {
+            inStream = true;
+            codecType.clear();
+            codecName.clear();
+            channels = 0;
+            sampleRate = 0;
+        } else if (line == QLatin1String("[/STREAM]")) {
+            if (inStream) {
+                flushStream();
+                inStream = false;
+            }
+        } else if (inStream) {
+            if (line.startsWith(QLatin1String("codec_type="))) {
+                codecType = line.mid(11).trimmed();
+            } else if (line.startsWith(QLatin1String("codec_name="))) {
+                codecName = line.mid(11).trimmed();
+            } else if (line.startsWith(QLatin1String("channels="))) {
+                channels = line.mid(9).trimmed().toInt();
+            } else if (line.startsWith(QLatin1String("sample_rate="))) {
+                sampleRate = line.mid(12).trimmed().toInt();
+            }
+        } else if (line.startsWith(QLatin1String("duration="))) {
             bool ok = false;
             const double val = line.mid(9).trimmed().toDouble(&ok);
             if (ok && val > 0.0) {
                 duration = val;
             }
         }
+    }
+    if (inStream) {
+        flushStream();
     }
     return duration;
 }
@@ -124,6 +170,10 @@ double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &h
     QProcess &proc = scoped.process();
     proc.start(ffmpegExe,
                {QStringLiteral("-hide_banner"),
+                QStringLiteral("-analyzeduration"),
+                QStringLiteral("20M"),
+                QStringLiteral("-probesize"),
+                QStringLiteral("20M"),
                 QStringLiteral("-i"),
                 flvPath});
     // `ffmpeg -i <file>` without an output file normally exits with code 1 after printing stream info to stderr.
@@ -146,8 +196,12 @@ double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &h
         duration = hours * 3600.0 + mins * 60.0 + secs;
     }
 
-    static const QRegularExpression audioRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Audio:)"));
-    static const QRegularExpression videoRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Video:)"));
+    static const QRegularExpression audioRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Audio:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression videoRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Video:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
     hasAudioOut = audioRe.match(errText).hasMatch();
     hasVideoOut = videoRe.match(errText).hasMatch();
     return duration;
@@ -192,6 +246,7 @@ struct AsyncZipResult {
     std::shared_ptr<QTemporaryDir> tempDir;
     QVector<LibreConnect::MediaSegment> audios;
     QVector<LibreConnect::MediaSegment> videos;
+    QVector<LibreConnect::MediaSegment> webcams;
     QVector<LibreConnect::ChatEntry> chats;
     LibreConnect::ParsedWhiteboardData wbData;
     double totalDuration = 1.0;
@@ -325,9 +380,17 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     if (isScreen && hasVideo) {
                         seg.isVideo = true;
                         result->videos.push_back(seg);
-                    } else if (isCamAudio && hasAudio) {
-                        seg.isVideo = false;
-                        result->audios.push_back(seg);
+                    } else if (isCamAudio) {
+                        if (hasAudio) {
+                            LibreConnect::MediaSegment audioSeg = seg;
+                            audioSeg.isVideo = false;
+                            result->audios.push_back(std::move(audioSeg));
+                        }
+                        if (hasVideo) {
+                            LibreConnect::MediaSegment webcamSeg = seg;
+                            webcamSeg.isVideo = true;
+                            result->webcams.push_back(std::move(webcamSeg));
+                        }
                     }
                 }
 
@@ -341,7 +404,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     updateT0(parseStartTimeFromXml(dir.filePath(activeContentXmls.first())));
                 }
 
-                if (result->audios.isEmpty() && result->videos.isEmpty()) {
+                if (result->audios.isEmpty() && result->videos.isEmpty() && result->webcams.isEmpty()) {
                     result->errorMessage = TimelineEngine::tr("No valid audio or video files were found in this ZIP archive.");
                 } else {
                     const QString mainstreamPath = dir.filePath(QStringLiteral("mainstream.xml"));
@@ -375,6 +438,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                         collectOriginSamples(result->audios, true);
                         collectOriginSamples(result->videos, false);
+                        collectOriginSamples(result->webcams, false);
 
                         double rawOrigin = 0.0;
                         if (!audioImpliedOrigins.isEmpty()) {
@@ -428,20 +492,14 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                     const double maxAudioEnd = assignTimelineOffsets(result->audios);
                     const double maxVideoEnd = assignTimelineOffsets(result->videos);
+                    const double maxWebcamEnd = assignTimelineOffsets(result->webcams);
 
                     if (!alive->load(std::memory_order_acquire)) {
                         return;
                     }
 
                     updateStage(TimelineEngine::tr("Step 3 of 4: Processing class chat..."));
-                    for (const QString &xml : xmlFiles) {
-                        if (xml.startsWith(QStringLiteral("ftchat"))) {
-                            result->chats.append(parseChatXml(dir.filePath(xml), globalT0));
-                        }
-                    }
-                    std::stable_sort(result->chats.begin(), result->chats.end(), [](const auto &a, const auto &b) {
-                        return a.recordingTimeSec < b.recordingTimeSec;
-                    });
+                    result->chats = parseChatFromDirectory(contentRoot, globalT0);
 
                     double maxChatTime = 0.0;
                     if (!result->chats.isEmpty()) {
@@ -454,7 +512,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                     updateStage(TimelineEngine::tr("Step 4 of 4: Analyzing whiteboard and PDF pages..."));
                     result->wbData = WhiteboardEngine::parseFromDirectory(contentRoot, globalT0);
-                    result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxChatTime, 1.0});
+                    result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxWebcamEnd, maxChatTime, 1.0});
                     result->elapsedSec = static_cast<double>(timer.elapsed()) / 1000.0;
                     result->ok = true;
                 }
@@ -487,8 +545,10 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 self->m_totalDuration = result->totalDuration;
                 self->m_audioSegments = std::move(result->audios);
                 self->m_videoSegments = std::move(result->videos);
+                self->m_webcamSegments = std::move(result->webcams);
                 self->m_audioMarkers = buildMarkers(self->m_audioSegments, self->m_totalDuration);
                 self->m_videoMarkers = buildMarkers(self->m_videoSegments, self->m_totalDuration);
+                self->m_webcamMarkers = buildMarkers(self->m_webcamSegments, self->m_totalDuration);
 
                 self->m_whiteboardEngine.applyParsedData(std::move(result->wbData), result->sourceZipDir);
                 self->m_chatModel.setMessages(std::move(result->chats));
@@ -834,7 +894,7 @@ double TimelineEngine::probeFlvNative(const QString &flvPath, bool &hasAudioOut,
         const quint32 tsExt = static_cast<quint32>(tag[7]);
         const quint32 tsMs = (tsExt << 24) | ts24;
 
-        if (tagType == 0x08U) {
+        if (tagType == 0x08U && dataSize > 1U) {
             seenAudioTag = true;
             minTs = std::min(minTs, tsMs);
             maxTs = std::max(maxTs, tsMs);
@@ -859,15 +919,22 @@ double TimelineEngine::probeFlvNative(const QString &flvPath, bool &hasAudioOut,
     return (maxTs > minTs) ? static_cast<double>(maxTs - minTs) / 1000.0 : 0.0;
 }
 
-QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xmlPath, const QDateTime &t0)
+namespace {
+
+struct ParsedChatItem {
+    LibreConnect::ChatEntry entry;
+    bool fromHistory = false;
+};
+
+QVector<ParsedChatItem> parseChatXmlDetailed(const QString &xmlPath, const QDateTime &t0)
 {
-    QVector<LibreConnect::ChatEntry> entries;
+    QVector<ParsedChatItem> items;
     QFile file(xmlPath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return entries;
+        return items;
     }
 
-    const QDateTime chatStart = parseStartTimeFromXml(xmlPath);
+    const QDateTime chatStart = TimelineEngine::parseStartTimeFromXml(xmlPath);
     const double baseOffsetSec = (t0.isValid() && chatStart.isValid())
                                      ? static_cast<double>(t0.msecsTo(chatStart)) / 1000.0
                                      : 0.0;
@@ -875,6 +942,7 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
     QXmlStreamReader xml(&file);
     double currentMsgSec = 0.0;
     bool isChatMessage = false;
+    bool isHistoryReplay = false;
     bool inChatObject = false;
     QString fromName;
     QString fromPid;
@@ -889,10 +957,15 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
                 const auto timeAttr = xml.attributes().value(QLatin1String("time"));
                 currentMsgSec = baseOffsetSec + (timeAttr.toDouble() / 1000.0);
                 isChatMessage = false;
+                isHistoryReplay = false;
             } else if (name == QLatin1String("String")) {
                 const QString val = xml.readElementText();
-                if (val == QLatin1String("sendMessage6") || val == QLatin1String("setHistory6")) {
+                if (val == QLatin1String("sendMessage6")) {
                     isChatMessage = true;
+                    isHistoryReplay = false;
+                } else if (val == QLatin1String("setHistory6")) {
+                    isChatMessage = true;
+                    isHistoryReplay = true;
                 }
             } else if (isChatMessage && name == QLatin1String("Object")) {
                 inChatObject = true;
@@ -916,21 +989,23 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
             if (inChatObject && name == QLatin1String("Object")) {
                 inChatObject = false;
                 if (!text.isEmpty()) {
-                    LibreConnect::ChatEntry entry;
-                    entry.recordingTimeSec = std::max(0.0, currentMsgSec);
+                    ParsedChatItem item;
+                    item.fromHistory = isHistoryReplay;
+                    item.entry.recordingTimeSec = std::max(0.0, currentMsgSec);
                     if (!fromName.isEmpty()) {
-                        entry.sender = fromName;
+                        item.entry.sender = fromName;
                     } else if (fromPid.size() >= 4) {
-                        entry.sender = tr("User #%1").arg(fromPid.right(4));
+                        item.entry.sender = TimelineEngine::tr("User #%1").arg(fromPid.right(4));
                     } else {
-                        entry.sender = tr("User");
+                        item.entry.sender = TimelineEngine::tr("User");
                     }
-                    entry.text = text;
-                    entry.color = color;
-                    entries.push_back(std::move(entry));
+                    item.entry.text = text;
+                    item.entry.color = color;
+                    items.push_back(std::move(item));
                 }
             } else if (name == QLatin1String("Message")) {
                 isChatMessage = false;
+                isHistoryReplay = false;
                 inChatObject = false;
             }
         }
@@ -940,7 +1015,94 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
         qWarning() << "Chat XML parse error in" << xmlPath << ":" << xml.errorString();
     }
 
+    return items;
+}
+
+} // namespace
+
+QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xmlPath, const QDateTime &t0)
+{
+    auto detailed = parseChatXmlDetailed(xmlPath, t0);
+    QVector<LibreConnect::ChatEntry> entries;
+    entries.reserve(detailed.size());
+    for (auto &item : detailed) {
+        entries.push_back(std::move(item.entry));
+    }
     return entries;
+}
+
+QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatFromDirectory(const QString &extractedDir, const QDateTime &t0)
+{
+    QDir dir(extractedDir);
+    const QStringList chatFiles = dir.entryList({QStringLiteral("ftchat*.xml")}, QDir::Files);
+    if (chatFiles.isEmpty()) {
+        return {};
+    }
+
+    struct ChatFileEntry {
+        QString path;
+        QDateTime startTime;
+        int numericSuffix = 0;
+        QString fileName;
+    };
+
+    QVector<ChatFileEntry> ordered;
+    ordered.reserve(chatFiles.size());
+    static const QRegularExpression suffixRe(QStringLiteral(R"((\d+)\.xml$)"));
+    for (const QString &fileName : chatFiles) {
+        ChatFileEntry entry;
+        entry.path = dir.filePath(fileName);
+        entry.startTime = parseStartTimeFromXml(entry.path);
+        entry.fileName = fileName;
+        const auto m = suffixRe.match(fileName);
+        if (m.hasMatch()) {
+            entry.numericSuffix = m.captured(1).toInt();
+        }
+        ordered.push_back(std::move(entry));
+    }
+
+    std::stable_sort(ordered.begin(), ordered.end(), [](const ChatFileEntry &a, const ChatFileEntry &b) {
+        if (a.startTime.isValid() && b.startTime.isValid() && a.startTime != b.startTime) {
+            return a.startTime < b.startTime;
+        }
+        if (a.startTime.isValid() != b.startTime.isValid()) {
+            return a.startTime.isValid();
+        }
+        if (a.numericSuffix != b.numericSuffix) {
+            return a.numericSuffix < b.numericSuffix;
+        }
+        return a.fileName < b.fileName;
+    });
+
+    // When an instructor pauses and resumes recording, each resumed ftchatN.xml starts with a
+    // setHistory6 snapshot replaying every message from earlier segments at time=0. Track prior
+    // (sender, text) counts so exact history replays are suppressed while messages sent during
+    // the pause (absent from earlier streams) and all live sendMessage6 entries are preserved.
+    QHash<QString, int> priorMessageCounts;
+    QVector<LibreConnect::ChatEntry> allEntries;
+
+    for (const ChatFileEntry &fileEntry : ordered) {
+        auto items = parseChatXmlDetailed(fileEntry.path, t0);
+        QHash<QString, int> replayBudget = priorMessageCounts;
+        for (auto &item : items) {
+            const QString key = item.entry.sender + QChar(QChar::Null) + item.entry.text;
+            if (item.fromHistory) {
+                const auto it = replayBudget.find(key);
+                if (it != replayBudget.end() && it.value() > 0) {
+                    --it.value();
+                    continue;
+                }
+            }
+            ++priorMessageCounts[key];
+            allEntries.push_back(std::move(item.entry));
+        }
+    }
+
+    std::stable_sort(allEntries.begin(), allEntries.end(), [](const auto &a, const auto &b) {
+        return a.recordingTimeSec < b.recordingTimeSec;
+    });
+
+    return allEntries;
 }
 
 void TimelineEngine::updateArchivePathIfMatching(const QString &oldPath, const QString &newPath)

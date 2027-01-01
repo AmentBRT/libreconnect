@@ -21,6 +21,31 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.10.2" date="2026-12-31">
+      <description>
+        <p>Fixes FFmpeg export failures on recordings where the instructor enables their webcam (missing/stub or late-starting audio streams), and adds full instructor webcam export support: configurable Picture-in-Picture corner overlay for screenshare and whiteboard/PDF classes, plus automatic full-frame main-stage export for webcam-only sessions.</p>
+      </description>
+    </release>
+    <release version="0.10.1" date="2026-12-30">
+      <description>
+        <p>Hotfix release fixing missing pre-pause slides and duplicate chat history replays in Adobe Connect recordings where the instructor paused and resumed recording mid-class, plus CI timeout and apt retry hardening.</p>
+      </description>
+    </release>
+    <release version="0.10.0" date="2026-12-30">
+      <description>
+        <p>Major feature release: full screen-reader and keyboard accessibility (NVDA/JAWS/Orca, F6 landmark cycling), automatic screenshare slide detection with interactive ROI crop and slide post-processing, slide-aligned Study Pack and companion PDF export, offline instructor webcam playback (PiP and main-stage), cross-session transcript search and background batch transcription queue, opt-in smart silence skipping, export range trimming and compact audio_review podcast preset, customizable AI study prompt templates (7 editable built-in presets including Quarto/XeLaTeX and Bilingual, user CRUD, smart placeholders, auto-file fallback for long lectures), organized Exports subfolders with cross-platform file manager reveal, plus fixes for FLV speech subtitle drift and all-letter Adobe Connect recording slugs.</p>
+      </description>
+    </release>
+    <release version="0.9.3" date="2026-12-28">
+      <description>
+        <p>Offline Persian and English speech-to-text transcription powered by TinyASR (with on-demand model downloads, Silero VAD, and punctuation), synchronized Transcript tab with live subtitles and click-to-seek, speech SRT export and dual-track MP4 subtitles (Chat + Speech), plus one-click Copy for AI study prompts (5 bilingual presets) and Markdown Study Pack export for NotebookLM and Obsidian.</p>
+      </description>
+    </release>
+    <release version="0.9.2" date="2026-12-27">
+      <description>
+        <p>Native PowerPoint (producer-hybrid / Adobe Presenter HTML5) slide deck support with one-click university server download and zero-LibreOffice rendering, local .pptx/.ppt and PDF fallback, MissingPdfDialog manual-pick fix, toolbar elision fix, and bundled Windows x64 MSVC CRT DLLs fixing MSVCP140.dll playback crashes on older VC++ Redistributables.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-23">
       <description>
         <p>Hotfix release: automatic FFmpeg video encoder fallback (libx264, libopenh264, mpeg4) for Fedora ffmpeg-free and minimal FFmpeg builds, native FileDialog filter fix removing BiDi control characters and adding All files (*), and millisecond-accurate mainstream.xml A/V timeline synchronization with closed-loop playback drift correction.</p>

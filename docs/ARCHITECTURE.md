@@ -19,7 +19,7 @@ flowchart LR
         PLAYER["src/player/<br/>TimelineEngine, MpvItem, Whiteboard, ChatModel"]
         LIVE["src/live/<br/>LiveRoomClient, LiveProtocolCodec, Relay, Recorder"]
         WEB["src/web/<br/>WebSessionManager, Profiles, Cookies, Queue"]
-        EXPORT["src/export/<br/>VideoExporter, FfmpegPlanBuilder, SRT, Progress"]
+        EXPORT["src/export/<br/>VideoExporter, DeckPdfExporter, ScreenshareSlideDetector, SRT"]
     end
 
     subgraph EXT["External engines & OS services"]
@@ -88,7 +88,7 @@ Classes:
 - `TimelineEngine` (`QML_ELEMENT`): Background `.zip` extraction, XML metadata parsing (`creationTime`, chat, whiteboard/PDF), duration probing, and timeline marker generation.
 - `WhiteboardCanvas` (`QML_ELEMENT`, `QQuickPaintedItem`): QML surface that delegates painting to `WhiteboardRenderer`.
 - `WhiteboardEngine` (`QML_ELEMENT`, `QML_UNCREATABLE`): Parses `ftcontent*.xml` (`setPdfContentSo`, `setWBSo`, `setPointerSo`), manages PDF view state and vector strokes, caches up to 12 rendered pages (bounded at 1920 px), renders via `Qt6::Pdf` PDFium (when `LIBRECONNECT_HAS_QTPDF` is defined) or async `pdftoppm`, and creates immutable snapshots (`WhiteboardExportSnapshot`) for offline export.
-- `WhiteboardRenderer` (inside `namespace LibreConnect`): Stateless `QPainter` renderer shared between live playback (`WhiteboardCanvas`) and offline export (`VideoExporter`).
+- `WhiteboardRenderer`: Stateless `QPainter` renderer shared between live playback (`WhiteboardCanvas`), video export (`VideoExporter`), and clean/annotated PDF slide export (`DeckPdfExporter` via `paintSlidePage()`).
 
 Data-only namespace:
 
@@ -125,17 +125,24 @@ Free-function namespace:
 
 - `namespace LibreConnect::LiveProtocolCodec` ([`LiveProtocolCodec.h`](../src/live/LiveProtocolCodec.h)): SO/user/chat classifiers, `unwrapArg0()` JSON helpers, SOSync event extraction, chat cleaning and parsing, FLV payload guards, outbound video chunking, and JSON command builders (`handshake`, `connect`, `subscribeSo`, `getChatHistory`, `createNetStream`, `play`, `publish`, `sendChat`, `raiseHand`, `closeStream`, `deleteStream`).
 
-### `src/export/` (4 headers, 4 `.cpp`)
+### `src/export/` (8 headers, 7 `.cpp`)
 
 Classes:
 
 - `FfmpegProgressParser` (inside `namespace LibreConnect`): Incremental parser for FFmpeg `-progress pipe:1` output plus `computeProgress()` rate/ETA estimation.
 - `VideoExporter` (`QML_ELEMENT`): Worker-thread export orchestrator handling temporary `chat.srt` generation, optional `DeepFilterNet3` CLI pre-pass, screenshare/audio-only FFmpeg runs, offscreen `QImage` whiteboard/PDF frame piping, and atomic `.libreconnect.part` replacement.
+- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter and async screenshare slide scanner using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards), `ScreenshareSlideDetector` with preview thumbnails and per-slide selection (Type A screenshare auto-detect), `SlidePostProcessor` (enhancement, bidirectional scroll stitching, shifted dedup, non-content filter), FFmpeg frame extraction (bookmarks), atomic `.libreconnect.part` replacement, and optional 1-to-1 slide-aligned companion `*_study.md` Study Pack generation (`TranscriptStudyExport`). Exposes `slidesForStudyAlignment()` so `TranscriptModel` aligns Copy-for-AI prompts and Markdown exports with the exact exported PDF pages or selected scanned slides.
 
 Free-function namespaces:
 
 - `namespace LibreConnect` ([`FfmpegPlanBuilder.h`](../src/export/FfmpegPlanBuilder.h)): `ExportPreset` (`Telegram`, `Hd`, `Audio`), `ExportPipelineKind`, `parseExportPreset()`, `presetSpec()`, `buildAudioFilterGraph()`, `buildFfmpegPlan()`, and `buildDeepFilterCliArgs()`.
 - `namespace LibreConnect` ([`SrtSubtitleWriter.h`](../src/export/SrtSubtitleWriter.h)): `formatSrtTime()`, `formatChatSrt()`, and `writeChatSrtFile()`.
+- `namespace LibreConnect` ([`DeckSlide.h`](../src/export/DeckSlide.h), [`DeckSlideExtractor.h`](../src/export/DeckSlideExtractor.h)): Shared `DeckSlide` model and pure C++20 extractors (`extractNativeSlides()`, `extractBookmarkSlides()`, `mergeDeckSlides()`, `collectDeckSlides()`, `resolveVideoSegmentAt()`).
+- `namespace LibreConnect` ([`ScreenshareSlideDetector.h`](../src/export/ScreenshareSlideDetector.h)): Zero-extra-dependency 4-stage screenshare slide detector (`160x90` FFmpeg raw grayscale pipe, `8x6` block-SAD anchor comparison + P75 motion stability for webcam/cursor/handwriting immunity, vertical scroll-merge calibration, normalized crop-region support, and 64-bit dHash + edge-density revisit deduplication).
+- `namespace LibreConnect` ([`SlidePostProcessor.h`](../src/export/SlidePostProcessor.h)): Zero-extra-dependency C++20 post-processing pipeline for exported screenshare decks:
+  1. **Non-content screen filter (`isLikelyNonContentFrame`)**: detects blank canvases and Adobe Connect uniform mid-gray `"Your screen is being shared / Stop Sharing"` overlays (evaluating main left-pane edge density so active right-side Attendees/Chat panels do not cause false negatives); auto-unchecks matches in the scan preview strip and filters them in direct export.
+  2. **Document readability enhancement (`enhanceSlideImage`)**: three modes (`Original`, `CrispDocument`, `PrintBw`). `CrispDocument` estimates slowly varying paper illumination via separable morphological closing + box smoothing, applies guarded `254 / bg` gain with chroma-spread protection (`chroma > 22`) to keep colored pens and yellow highlighters vivid, skips paper whitening on dark-mode slides (`P75 luma < 165`), and finishes with a luminance-only thresholded 3×3 unsharp mask. `PrintBw` produces high-contrast anti-aliased monochrome with min-channel ink preservation for colored pens while keeping bright highlighters white so overlaid text stays legible, and inverts dark-mode slides for ink-saving printing.
+  3. **Bidirectional scroll stitching, shifted duplicate suppression & whitespace-aware re-pagination (`findVerticalOverlapPx`, `postProcessSlideDeck`)**: opt-in coarse-to-fine interior Sobel-edge ZNCC matcher (`ZNCC >= 0.78`, `SAD <= 20`) suppresses non-adjacent vertically shifted revisits (`overlap >= 72%`, compositing newly drawn ink onto the original strip), stitches consecutive scrolling PDF/OneNote captures bidirectionally (downward, upward prepend, and contained backtracks, `overlap >= 10%`) with ink-preserving seam blending, and re-paginates tall strips on minimum-ink / PDF-page-gap rows so formulas are never split across page breaks.
 
 ### QML layer (`qml/`, 33 files)
 
@@ -148,16 +155,16 @@ Following the Phase 2B modularization, `NativeLivePanel`, `LiveClassView`, and `
 - Web session and batch download (3): `WebProfileHost.qml`, `BatchDownloadDialog.qml`, `DownloadBanner.qml`.
 - Live class, WebView bridge, and Native Live (8): `LiveClassView.qml`, `LiveClassToolbar.qml`, `LiveHiddenBridge.qml`, `LiveWebDialogs.qml`, `NativeLivePanel.qml`, `NativeLiveHeaderBar.qml`, `NativeLiveSidebar.qml`, `NativeLiveDevicePopup.qml`.
 - Settings & i18n (7): `SettingsDialog.qml`, `SettingsSectionCard.qml`, `SettingsToggleRow.qml`, `SettingsPlaybackSection.qml`, `SettingsServerSection.qml`, `SettingsPrivacySection.qml`, `LanguagePickerDialog.qml`.
-- Export (1): `ExportDialog.qml`.
+- Export (2): `ExportDialog.qml`, `SlideCropDialog.qml`.
 
 ### Test suites (`tests/`, 6 CTest targets + `TestHelpers.h`)
 
 All suites run with `QStandardPaths::setTestModeEnabled(true)` and isolated temporary `QSettings` via [`tests/TestHelpers.h`](../tests/TestHelpers.h):
 
 - `CoreTests`: `AudioFilterChain`, bundled `bd.rnnn`, `AppSettings` migrations, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator`.
-- `PlayerTests`: `MpvItem` filter error detection, native FLV probe, nested ZIP handling, `WhiteboardEngine`, `ChatModel`, Unicode/Persian ZIP extraction.
+- `PlayerTests`: `MpvItem` filter error detection, native FLV probe, nested ZIP handling, `WhiteboardEngine`, `ChatModel`, `TranscriptModel`, `TranscriptStudyExport` (slide-aligned Study Pack & AI prompts), and Unicode/Persian ZIP extraction.
 - `LiveTests`: `LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `LiveRoomBootstrap`, `LiveRoomClient`, `LiveFlvMuxer`, `LiveFlvTagReader`, `LiveMediaPublisher`, `LiveSessionRecorder`, PDF download interstitials.
-- `ExportTests`: `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser`.
+- `ExportTests`: `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser`, `DeckSlideExtractor`, `ScreenshareSlideDetector`, `SlidePostProcessor`, and `DeckPdfExporter`.
 - `WebTests`: `RecordingQueueModel`, `ServerProfileStore`, `HostCookieStore`, `DownloadPayloadUtils`, `WebSessionManager` portal/cookie/fallback rules.
 - `QmlSmokeTests`: Offscreen loading and interactive contract checks for `LibraryPanel` and all QML components.
 
@@ -257,7 +264,7 @@ In [`src/player/MpvItem.h`](../src/player/MpvItem.h), destruction runs in revers
 ### Pointer and teardown ownership rules
 
 - Async callbacks crossing network replies, WebEngine downloads, or queued worker invocations capture `QPointer` guards (see `LiveRoomClient.cpp`, `WebSessionManager.cpp`, `LiveSessionRecorder.cpp`, `VideoExporter.cpp`).
-- Cross-thread shutdown uses `std::shared_ptr<std::atomic<bool>> m_alive` flags in `MpvItem`, `TimelineEngine`, `WhiteboardEngine`, `VideoExporter`, and `LiveSessionRecorder`.
+- Cross-thread shutdown uses `std::shared_ptr<std::atomic<bool>> m_alive` flags in `MpvItem`, `TimelineEngine`, `WhiteboardEngine`, `VideoExporter`, `DeckPdfExporter`, and `LiveSessionRecorder`.
 - `LiveMediaRelay` stores `std::unique_ptr<LiveFlvMuxer>` (`muxer` and `videoMuxer` inside `StreamEntry`) and always tears them down through `LiveMediaRelay::stopMuxer()`, which calls `stop()`, `disconnect()`, and `reset()`.
 - `LiveRoomClient::disconnectInternal()` unpublishes while the socket is open, disconnects signals from `m_bootstrapReply` and `m_socket`, calls `close()` / `deleteLater()`, and clears the pointers.
 

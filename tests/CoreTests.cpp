@@ -21,9 +21,16 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "AccessibilityAnnouncer.h"
+#include "AiPromptStore.h"
 #include "AppSettings.h"
+#include "ExportPathUtils.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
+#include "TinyAsrManager.h"
+#ifdef LIBRECONNECT_HAS_TINYASR
+#include <tinyasr.h>
+#endif
 #include "DeepLinkParser.h"
 #include "FfmpegLocator.h"
 #include "FormatUtils.h"
@@ -50,12 +57,17 @@ private slots:
     void testAppSettingsVoiceEnhanceMigration();
     void testDeepFilterManagerDownloadVerifyUninstall();
     void testAppSettingsAutoRecordLiveSessions();
+    void testAppSettingsSmartSilenceSkip();
     void testTranslationManagerAndLanguageSettings();
     void testLibraryCourseManagementAndRouting();
     void testDeepLinkParserEdgeCases();
     void testMultiUniversityUrlAndSlugHandling();
     void testSingleInstanceGuard();
     void testFfmpegLocator();
+    void testTinyAsrManagerAndCAbi();
+    void testAccessibilityAnnouncer();
+    void testExportPathUtilsDirectories();
+    void testAiPromptStoreCrudOverridesAndJson();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -860,12 +872,27 @@ void CoreTests::testMultiUniversityUrlAndSlugHandling()
 {
     using namespace LibreConnect::FormatUtils;
 
-    // 1) Shiraz-style root URLs
+    // 1) Shiraz-style root URLs (including all-letter Adobe Connect slugs with zero digits)
     QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")),
              QStringLiteral("p6h4d0r5t9z"));
     QCOMPARE(buildZipDownloadUrl(QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/"),
                                  QStringLiteral("p6h4d0r5t9z")).toString(),
              QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/output/p6h4d0r5t9z.zip?download=zip"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/")),
+             QStringLiteral("pdsqglsqcmqv"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pjfhvhbmbtwi/?html-view=true")),
+             QStringLiteral("pjfhvhbmbtwi"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/adobeconnect/pdsqglsqcmqv/")),
+             QStringLiteral("pdsqglsqcmqv"));
+    QCOMPARE(buildZipDownloadUrl(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/"),
+                                 QStringLiteral("pdsqglsqcmqv")).toString(),
+             QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/output/pdsqglsqcmqv.zip?download=zip"));
+    QVERIFY(isLikelyAdobeConnectUrl(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/")));
+    // Common English p-words and non-leaf paths must still not false-positive
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/presentation/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/participants/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/source/slides.pdf")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms.sbu.ac.ir/pdsqglsqcmqv/")).isEmpty());
 
     // 2) Non-Shiraz university hosts (Shahid Beheshti University)
     QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/p1234567/")),
@@ -1282,6 +1309,396 @@ void CoreTests::testFfmpegLocator()
     QVERIFY(FfmpegLocator::queryDevicesOutput(QString()).isEmpty());
     QVERIFY(!FfmpegLocator::hasInputDevice(QString(), QStringLiteral("pulse")));
     QVERIFY(!FfmpegLocator::hasEncoder(QString(), QStringLiteral("libx264")));
+}
+
+
+void CoreTests::testTinyAsrManagerAndCAbi()
+{
+    TinyAsrManager mgr;
+#ifdef LIBRECONNECT_HAS_TINYASR
+    QVERIFY(mgr.supported());
+    QCOMPARE(mgr.apiVersion(), static_cast<int>(tinyasr_version()));
+    QVERIFY(mgr.apiVersion() >= 10);
+    QCOMPARE(tinyasr_chunk_ms(nullptr), 0u);
+    QVERIFY(tinyasr_file_progress(nullptr) < 0.0f);
+#else
+    QVERIFY(!mgr.supported());
+    QCOMPARE(mgr.apiVersion(), 0);
+#endif
+
+    QCOMPARE(TinyAsrManager::normalizeModelId(QStringLiteral("FA")), QStringLiteral("fa"));
+    QCOMPARE(TinyAsrManager::normalizeModelId(QStringLiteral("unknown")), QStringLiteral("en-fa"));
+
+    // Verify AppSettings persistence for TinyASR properties across instances & resetToDefaults
+    {
+        AppSettings settings;
+        settings.setTinyAsrModel(QStringLiteral("fa"));
+        QCOMPARE(settings.tinyAsrModel(), QStringLiteral("fa"));
+        settings.setShowSpeechSubtitles(false);
+        QCOMPARE(settings.showSpeechSubtitles(), false);
+    }
+    {
+        AppSettings reloaded;
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("fa"));
+        QCOMPARE(reloaded.showSpeechSubtitles(), false);
+        reloaded.resetToDefaults();
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("en-fa"));
+        QCOMPARE(reloaded.showSpeechSubtitles(), true);
+        reloaded.setTinyAsrModel(QStringLiteral("invalid-model"));
+        QCOMPARE(reloaded.tinyAsrModel(), QStringLiteral("en-fa"));
+    }
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QByteArray plainPayload = QByteArrayLiteral("hello tinyasr\n");
+    const QByteArray expectedSha = QCryptographicHash::hash(plainPayload, QCryptographicHash::Sha256).toHex();
+    const QByteArray validGzip = QByteArray::fromHex(
+        "1f8b0800a4a8326b02ffcb48cdc9c95728c9ccab4c2c2ee2020070b791700e000000");
+
+    const QString srcGz = tmpDir.filePath(QStringLiteral("sample.tzf.gz"));
+    {
+        QFile f(srcGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(validGzip), static_cast<qint64>(validGzip.size()));
+    }
+
+    const QString outFile = tmpDir.filePath(QStringLiteral("out.tzf"));
+    QString err;
+    QVERIFY2(TinyAsrManager::decompressGzipFile(srcGz, outFile, &err), qPrintable(err));
+    QVERIFY(TinyAsrManager::verifyFileSha256(outFile, expectedSha));
+
+    // Multi-member concatenated gzip stream test
+    const QString multiGz = tmpDir.filePath(QStringLiteral("multi.tzf.gz"));
+    {
+        QFile f(multiGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(validGzip + validGzip), static_cast<qint64>(validGzip.size() * 2));
+    }
+    const QString multiOut = tmpDir.filePath(QStringLiteral("multi.out"));
+    const QByteArray multiSha = QCryptographicHash::hash(plainPayload + plainPayload, QCryptographicHash::Sha256).toHex();
+    QVERIFY2(TinyAsrManager::decompressGzipFile(multiGz, multiOut, &err), qPrintable(err));
+    QVERIFY(TinyAsrManager::verifyFileSha256(multiOut, multiSha));
+
+    const QString badGz = tmpDir.filePath(QStringLiteral("bad.gz"));
+    {
+        QFile f(badGz);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not-a-gzip");
+    }
+    QVERIFY(!TinyAsrManager::decompressGzipFile(badGz, tmpDir.filePath(QStringLiteral("bad.out")), &err));
+
+    const QString installDir = tmpDir.filePath(QStringLiteral("install"));
+    QVector<TinyAsrManager::ArtifactSpec> artifacts;
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test VAD"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("silero_vad.onnx"),
+        expectedSha,
+        true
+    });
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test Para"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("tinypar.tpar"),
+        expectedSha,
+        true
+    });
+    artifacts.append(TinyAsrManager::ArtifactSpec{
+        QStringLiteral("Test Model"),
+        QUrl::fromLocalFile(srcGz),
+        QStringLiteral("en-fa.tzf"),
+        expectedSha,
+        true
+    });
+
+    mgr.setOverrideConfigForTest(installDir, artifacts);
+    QVERIFY(!mgr.installed());
+
+    QSignalSpy doneSpy(&mgr, &TinyAsrManager::installCompleted);
+    QSignalSpy failSpy(&mgr, &TinyAsrManager::installFailed);
+    mgr.install();
+    QVERIFY(doneSpy.wait(5000));
+    QCOMPARE(failSpy.count(), 0);
+    QVERIFY(mgr.installed());
+    QVERIFY(QFileInfo::exists(mgr.vadPath()));
+    QVERIFY(QFileInfo::exists(mgr.paraPath()));
+    QVERIFY(QFileInfo::exists(mgr.modelPath()));
+
+    mgr.uninstall();
+    QVERIFY(!mgr.installed());
+    QVERIFY(!QFileInfo::exists(installDir));
+}
+
+
+void CoreTests::testAccessibilityAnnouncer()
+{
+    AccessibilityAnnouncer announcer;
+    QCOMPARE(announcer.lastAnnouncement(), QString());
+    QCOMPARE(announcer.announcementCount(), 0);
+    QCOMPARE(announcer.minIntervalMs(), 250);
+    QCOMPARE(announcer.liveRegionTarget(), nullptr);
+
+    QSignalSpy announcedSpy(&announcer, &AccessibilityAnnouncer::announced);
+    QSignalSpy changedSpy(&announcer, &AccessibilityAnnouncer::announcedChanged);
+    QSignalSpy intervalSpy(&announcer, &AccessibilityAnnouncer::minIntervalMsChanged);
+    QSignalSpy targetSpy(&announcer, &AccessibilityAnnouncer::liveRegionTargetChanged);
+
+    // Clamping minIntervalMs
+    announcer.setMinIntervalMs(-50);
+    QCOMPARE(announcer.minIntervalMs(), 0);
+    QCOMPARE(intervalSpy.count(), 1);
+    announcer.setMinIntervalMs(99999);
+    QCOMPARE(announcer.minIntervalMs(), 10000);
+    QCOMPARE(intervalSpy.count(), 2);
+    announcer.setMinIntervalMs(250);
+    QCOMPARE(announcer.minIntervalMs(), 250);
+
+    // Live region target binding
+    QObject dummyTarget;
+    announcer.setLiveRegionTarget(&dummyTarget);
+    QCOMPARE(announcer.liveRegionTarget(), &dummyTarget);
+    QCOMPARE(targetSpy.count(), 1);
+
+    // Empty / whitespace-only messages are ignored
+    announcer.announcePolite(QStringLiteral("   \n\t  "));
+    QCOMPARE(announcedSpy.count(), 0);
+    QCOMPARE(announcer.announcementCount(), 0);
+
+    // Polite announcement normalizes whitespace
+    announcer.announcePolite(QStringLiteral("  Playback   paused  "));
+    QCOMPARE(announcedSpy.count(), 1);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(announcer.lastAnnouncement(), QStringLiteral("Playback paused"));
+    QCOMPARE(announcer.announcementCount(), 1);
+    QCOMPARE(announcedSpy.at(0).at(0).toString(), QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.at(0).at(1).toBool(), false);
+
+    // Duplicate polite announcement within minIntervalMs is suppressed
+    announcer.announcePolite(QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.count(), 1);
+    QCOMPARE(announcer.announcementCount(), 1);
+
+    // Assertive announcement bypasses duplicate suppression
+    announcer.announceAssertive(QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.count(), 2);
+    QCOMPARE(announcer.announcementCount(), 2);
+    QCOMPARE(announcedSpy.at(1).at(1).toBool(), true);
+
+    // Different polite announcement is delivered immediately
+    announcer.announcePolite(QStringLiteral("Volume 80 percent"));
+    QCOMPARE(announcedSpy.count(), 3);
+    QCOMPARE(announcer.lastAnnouncement(), QStringLiteral("Volume 80 percent"));
+
+    // Zero interval allows immediate repeat
+    announcer.setMinIntervalMs(0);
+    announcer.announcePolite(QStringLiteral("Volume 80 percent"));
+    QCOMPARE(announcedSpy.count(), 4);
+
+    // Spoken duration formatting
+    QCOMPARE(announcer.formatDurationSpoken(-10.0), QStringLiteral("0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(0.0), QStringLiteral("0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(45.2), QStringLiteral("45 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(60.0), QStringLiteral("1 minutes, 0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(125.0), QStringLiteral("2 minutes, 5 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(3665.0), QStringLiteral("1 hours, 1 minutes, 5 seconds"));
+
+    // Spoken position formatting
+    QCOMPARE(announcer.formatTimePositionSpoken(75.0, 0.0),
+             QStringLiteral("1 minutes, 15 seconds"));
+    QCOMPARE(announcer.formatTimePositionSpoken(75.0, 300.0),
+             QStringLiteral("1 minutes, 15 seconds of 5 minutes, 0 seconds"));
+
+    // Focus introspection helpers
+    QVERIFY(!announcer.itemConsumesTextInput(nullptr));
+    QVERIFY(!announcer.itemConsumesSpaceKey(nullptr));
+    QVERIFY(!announcer.itemConsumesArrowKeys(nullptr));
+
+    QObject plainObj;
+    QVERIFY(!announcer.itemConsumesTextInput(&plainObj));
+    QVERIFY(!announcer.itemConsumesSpaceKey(&plainObj));
+    QVERIFY(!announcer.itemConsumesArrowKeys(&plainObj));
+
+    QObject spaceObj;
+    spaceObj.setProperty("consumesSpaceKey", true);
+    QVERIFY(!announcer.itemConsumesTextInput(&spaceObj));
+    QVERIFY(announcer.itemConsumesSpaceKey(&spaceObj));
+    QVERIFY(!announcer.itemConsumesArrowKeys(&spaceObj));
+
+    QObject arrowObj;
+    arrowObj.setProperty("consumesArrowKeys", true);
+    QVERIFY(!announcer.itemConsumesTextInput(&arrowObj));
+    QVERIFY(!announcer.itemConsumesSpaceKey(&arrowObj));
+    QVERIFY(announcer.itemConsumesArrowKeys(&arrowObj));
+
+    QObject textObj;
+    textObj.setProperty("consumesTextInput", true);
+    QVERIFY(announcer.itemConsumesTextInput(&textObj));
+    QVERIFY(announcer.itemConsumesSpaceKey(&textObj));
+    QVERIFY(announcer.itemConsumesArrowKeys(&textObj));
+}
+
+void CoreTests::testAppSettingsSmartSilenceSkip()
+{
+    AppSettings settings;
+    settings.resetToDefaults();
+
+    // Strictly opt-in by default
+    QCOMPARE(settings.smartSilenceSkip(), false);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.5) < 0.001);
+    QCOMPARE(settings.silenceSoftJump(), false);
+
+    QSignalSpy skipSpy(&settings, &AppSettings::smartSilenceSkipChanged);
+    QSignalSpy speedSpy(&settings, &AppSettings::silenceSkipSpeedChanged);
+    QSignalSpy jumpSpy(&settings, &AppSettings::silenceSoftJumpChanged);
+
+    settings.setSmartSilenceSkip(true);
+    QCOMPARE(settings.smartSilenceSkip(), true);
+    QCOMPARE(skipSpy.count(), 1);
+
+    settings.setSilenceSkipSpeed(2.0);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.0) < 0.001);
+    QCOMPARE(speedSpy.count(), 1);
+
+    settings.setSilenceSoftJump(true);
+    QCOMPARE(settings.silenceSoftJump(), true);
+    QCOMPARE(jumpSpy.count(), 1);
+
+    // Clamping bounds [1.5, 4.0]
+    settings.setSilenceSkipSpeed(0.5);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 1.5) < 0.001);
+    settings.setSilenceSkipSpeed(6.0);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 4.0) < 0.001);
+
+    // Persistence across instances
+    {
+        AppSettings reloaded;
+        QCOMPARE(reloaded.smartSilenceSkip(), true);
+        QVERIFY(qAbs(reloaded.silenceSkipSpeed() - 4.0) < 0.001);
+        QCOMPARE(reloaded.silenceSoftJump(), true);
+    }
+
+    settings.resetToDefaults();
+    QCOMPARE(settings.smartSilenceSkip(), false);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.5) < 0.001);
+    QCOMPARE(settings.silenceSoftJump(), false);
+}
+
+void CoreTests::testExportPathUtilsDirectories()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QString zipPath = QDir(tmpDir.path()).filePath(QStringLiteral("Lecture01.zip"));
+    {
+        QFile f(zipPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("PK");
+    }
+
+    const QString mediaDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Media, false);
+    const QString slidesDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Slides, false);
+    const QString studyDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Study, false);
+
+    QCOMPARE(mediaDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Media"))));
+    QCOMPARE(slidesDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Slides"))));
+    QCOMPARE(studyDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Study"))));
+
+    // Must not create folders eagerly when createIfMissing == false
+    QVERIFY(!QFileInfo::exists(mediaDir));
+    QVERIFY(!QFileInfo::exists(slidesDir));
+    QVERIFY(!QFileInfo::exists(studyDir));
+
+    // Creates lazily when createIfMissing == true
+    const QString createdStudy = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Study, true);
+    QCOMPARE(createdStudy, studyDir);
+    QVERIFY(QFileInfo(createdStudy).isDir());
+}
+
+void CoreTests::testAiPromptStoreCrudOverridesAndJson()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString storePath = QDir(tmpDir.path()).filePath(QStringLiteral("ai_prompts.json"));
+    const QString exportPath = QDir(tmpDir.path()).filePath(QStringLiteral("shared_pack.json"));
+
+    QString customId;
+    {
+        AiPromptStore store(storePath);
+        QCOMPARE(store.promptLanguage(), QStringLiteral("auto"));
+        QCOMPARE(store.autoFileThresholdChars(), AiPromptStore::kDefaultAutoFileThresholdChars);
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("fa")), QStringLiteral("fa"));
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("en")), QStringLiteral("en"));
+
+        // 7 built-in presets available
+        const QVariantList faList = store.promptsForLanguage(QStringLiteral("fa"));
+        QCOMPARE(faList.size(), 7);
+        QVERIFY(AiPromptStore::isBuiltInId(QStringLiteral("quarto")));
+        QVERIFY(AiPromptStore::isBuiltInId(QStringLiteral("bilingual")));
+
+        // Settings persistence
+        store.setPromptLanguage(QStringLiteral("en"));
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("fa")), QStringLiteral("en"));
+        store.setAutoFileThresholdChars(30000);
+        QCOMPARE(store.autoFileThresholdChars(), 30000);
+
+        // Edit built-in preset for Persian only
+        QVERIFY(store.updatePrompt(
+            QStringLiteral("notes"),
+            QStringLiteral("جزوهٔ سفارشی"),
+            QStringLiteral("توضیح سفارشی"),
+            QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"),
+            QStringLiteral("fa")));
+        QCOMPARE(store.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(store.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("en"))
+                    .contains(QStringLiteral("{{STUDY_PACK}}")));
+
+        // Custom prompt create + duplicate + export
+        customId = store.createCustomPrompt(
+            QStringLiteral("MATLAB Code Extractor"),
+            QStringLiteral("Extract all formulas into MATLAB scripts"),
+            QStringLiteral("Convert equations in {{TITLE}} into MATLAB:\n{{TRANSCRIPT}}"));
+        QVERIFY(!customId.isEmpty());
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 8);
+
+        const QString dupId = store.duplicatePrompt(QStringLiteral("anki"), QStringLiteral("en"));
+        QVERIFY(!dupId.isEmpty());
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 9);
+        QVERIFY(store.deleteCustomPrompt(dupId));
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 8);
+
+        QVERIFY(store.exportJson(exportPath));
+    }
+
+    // Reload from disk and verify persistence + reset
+    {
+        AiPromptStore reloaded(storePath);
+        QCOMPARE(reloaded.promptLanguage(), QStringLiteral("en"));
+        QCOMPARE(reloaded.autoFileThresholdChars(), 30000);
+        QCOMPARE(reloaded.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(reloaded.resolveTemplateBody(customId, QStringLiteral("en")).contains(QStringLiteral("MATLAB")));
+
+        QVERIFY(reloaded.resetBuiltInPrompt(QStringLiteral("notes"), QStringLiteral("fa")));
+        QVERIFY(reloaded.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa"))
+                    .contains(QStringLiteral("{{STUDY_PACK}}")));
+    }
+
+    // Import exported JSON into a brand-new store
+    {
+        const QString store2Path = QDir(tmpDir.path()).filePath(QStringLiteral("ai_prompts_2.json"));
+        AiPromptStore imported(store2Path);
+        const int count = imported.importJson(exportPath);
+        QCOMPARE(count, 2); // 1 custom template + 1 built-in override
+        QCOMPARE(imported.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(imported.resolveTemplateBody(customId, QStringLiteral("en")).contains(QStringLiteral("MATLAB")));
+    }
 }
 
 QTEST_MAIN(CoreTests)

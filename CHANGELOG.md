@@ -6,6 +6,47 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- **Full screen-reader & keyboard accessibility (#9):** Added `AccessibilityAnnouncer` (`QAccessibleAnnouncementEvent` on Qt 6.8+ with live-region fallback on Qt 6.4–6.7), `F6`/`Shift+F6` landmark cycling, `Alt+1`/`Alt+2` tab shortcuts, `Alt+S` status readout, keyboard-accessible sliders/toggles/dialogs, visible focus rings, and an automated QML accessibility audit (`cmake/check_qml_a11y.py`) in CI.
+- **Automatic screenshare slide detection & post-processing (#4, #12):** Added `ScreenshareSlideDetector`, interactive ROI crop picker (`SlideCropDialog.qml`), and zero-dependency `SlidePostProcessor` (non-content/`Stop Sharing` filtering, `Original`/`CrispDocument`/`PrintBw` enhancement with colored-ink and dark-mode protection, bidirectional scroll stitching, revisit suppression, and whitespace-aware PDF re-pagination).
+- **Slide-aligned Study Pack & companion PDF export (#5, #13):** Aligned transcript segments with slide transitions (including contiguous non-overlapping slide ranges and revisit spans), added companion PDF study pack export, and upgraded AI prompts to reference slide numbers.
+- **Offline instructor webcam playback (#14, #17):** Extracted separate `webcamSegments()` from `cameraVoip_*.flv` streams in `TimelineEngine`, added video-only synchronized follower playback in `MpvItem`, and built lazy-loaded `WebcamStageOverlay.qml` with main-stage fallback and top-right PiP/expand/hide controls.
+- **Cross-session transcript search & batch offline transcription (#6, #18):** Added library-wide transcript search (`LibraryTranscriptSearchModel`, `LibraryTranscriptSearchView.qml`) with Persian query normalization, background batch transcription queue (`BatchTranscriptQueue`, `LibraryBatchBar.qml`), resilient multi-track FLV transcription with per-segment checkpoints, and automatic transcript cache migration on rename/move.
+- **Smart silence skipping, export range trim & audio review preset (#7, #19):** Added opt-in `SilenceSkipper` (`2.0x`–`4.0x` silence speed + hybrid Soft Jump for silences >5 s, reusing TinyASR word timestamps or on-demand FFmpeg `silencedetect`), start/end range trimming across all export modes with shifted Chat/Speech SRT subtitles, and the compact `audio_review` pre-exam podcast preset (`48k` mono M4A + `silenceremove`).
+- **Custom AI prompt templates & organized exports (#20, #23):** Added persistent `AiPromptStore` and `PromptManagerDialog.qml` with 7 editable built-in presets (including **Quarto / XeLaTeX `.qmd`** and **Bilingual Study** with factory Reset), user template CRUD, JSON import/export, `{{...}}` smart placeholders, independent prompt language (`auto`/`fa`/`en`), script-aware token estimation with configurable auto-file fallback (`Exports/Study/*_study_pack.md`), centralized `ExportPathUtils` (`Exports/Media`, `Exports/Slides`, `Exports/Study`), and cross-platform `revealInFileManager()`.
+
+### Fixed
+
+- **Speech subtitle drift on Adobe Connect FLV streams (#15, #16):** Decoded `cameraVoip_*.flv` tracks with `-af aresample=16000:async=1:first_pts=0` in `TranscriptEngine::buildFfmpegDecodeArgs()` (bumping cache format to `v2`) to eliminate PTS-gap and late-start subtitle drift.
+- **All-letter Adobe Connect recording slugs (#24):** Updated `FormatUtils::extractRecordingSlug()` and `LiveClassView.qml` to recognize 11–13 character all-letter `p`-slugs containing zero digits (e.g., `pdsqglsqcmqv`, `pjfhvhbmbtwi`, `pefsqjuyxqtg`) on non-portal hosts without false-positiving on common English UI paths.
+
+## [0.9.3] - 2026-12-28
+
+### Added
+
+- **Offline Persian & English speech-to-text via TinyASR:** Integrated `dkaraush/tinyasr` (Rust C ABI static library) with on-demand model download (`TinyAsrManager`: bilingual `en-fa` and dedicated `fa` models plus Silero VAD and punctuation), native zlib streaming gzip decompression, and a dedicated `TranscriptEngine` + `TranscriptModel` worker pipeline.
+- **Transcript sidebar, live subtitles & dual-track MP4 export:** Added `RightSidebarPanel` (Chat + Transcript tabs), `TranscriptPanel` with search, click-to-seek, and active-segment tracking, live subtitle overlay on the player canvas, standalone speech `.srt` export, and dual-track (`Chat` + `Speech`) MP4 subtitle muxing.
+- **Copy for AI study prompts & Markdown Study Pack export:** Added `TranscriptStudyExport` and an interactive **Copy for AI** menu with 5 bilingual Persian/English study presets (Structured Lecture Notes, Concise Summary, Exam & Quiz Questions, Formulas & Key Concepts, Anki Flashcards), optional `[MM:SS]` timestamps and class chat inclusion, plus one-click `.md` Study Pack export ready for NotebookLM, Obsidian, or ChatGPT/Gemini.
+
+### Changed
+
+- **CI & Release packaging:** Enabled mandatory TinyASR (`-DLIBRECONNECT_REQUIRE_TINYASR=ON`) and Rust toolchain setup across Windows CI and all 5 release targets (Universal Linux AppImage/Portable, Ubuntu `.deb`, Fedora `.rpm`, Arch `.pkg.tar.zst`, and Windows x64 Portable/Installer), and added `testTinyAsrManagerAndCAbi` to the Windows clean-PATH bundle smoke verification.
+
+## [0.9.2] - 2026-12-27
+
+### Added
+
+- **Native PowerPoint (`producer-hybrid` / `setPptLoaderSo`) slide deck support (#3):** Parse Adobe Connect PowerPoint content catalogs, synthesize `?download=zip` server URLs when `<downloadUrl>` is omitted, track `setPptLoaderSo` slide transitions and slide titles (ignoring `animationState` noise), and render Adobe Presenter HTML5 packages (`data/html/Project.js`) natively in C++ (`QJSEngine` + `QPainter`) with zero LibreOffice dependency. Also supports local `.pptx`/`.ppt` conversion via headless LibreOffice and exported `.pdf` files, with full Persian translations and unit tests.
+
+### Fixed
+
+- **Windows playback crash in `MSVCP140.dll` (`0xc0000005`) on older VC++ Redistributables (#2):** Bundle matching x64 MSVC CRT runtime DLLs (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, `concrt140.dll`) alongside `libreconnect.exe` in both Portable ZIP and Inno Setup packages, verify their presence in CI, and define `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` for MSVC as defense-in-depth.
+- **Missing slide/PDF dialog manual picker:** Fixed a `Loader` teardown race in `MissingPdfDialog.qml` where clicking "Choose PowerPoint or PDF" closed the modal before `FileDialog.open()` could fire.
+- **Player toolbar clipping on narrow windows:** Capped the active content badge width with elision and shortened the load button label so the Dark Board button never clips.
+
 ## [0.9.1] - 2026-12-23
 
 ### Fixed
@@ -104,7 +145,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.3...v0.10.0
+[0.9.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.2...v0.9.3
+[0.9.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.2...v0.8.3

@@ -1,5 +1,6 @@
 #include "LibraryModel.h"
 #include "AppSettings.h"
+#include "ExportPathUtils.h"
 #include "FormatUtils.h"
 
 #include <QCalendar>
@@ -286,32 +287,7 @@ void LibraryModel::openDownloadsFolder() const
 
 void LibraryModel::revealInFileManager(const QString &filePath) const
 {
-    const QString clean = QDir::cleanPath(filePath.trimmed());
-    if (clean.isEmpty()) {
-        return;
-    }
-    const QFileInfo fi(clean);
-    const QString parentDir = fi.absolutePath();
-    if (parentDir.isEmpty() || !QFileInfo::exists(parentDir)) {
-        return;
-    }
-
-#ifdef Q_OS_WIN
-    if (fi.exists()) {
-        if (QProcess::startDetached(
-                QStringLiteral("explorer.exe"),
-                {QStringLiteral("/select,") + QDir::toNativeSeparators(fi.absoluteFilePath())})) {
-            return;
-        }
-    }
-#elif defined(Q_OS_MACOS)
-    if (fi.exists()) {
-        if (QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), fi.absoluteFilePath()})) {
-            return;
-        }
-    }
-#endif
-    QDesktopServices::openUrl(QUrl::fromLocalFile(parentDir));
+    LibreConnect::revealInFileManager(filePath);
 }
 
 void LibraryModel::rebuildCourseMetadata()
@@ -778,6 +754,44 @@ QVariantMap LibraryModel::trashSession(const QString &filePath)
 
     refresh();
     return makeResult(true);
+}
+
+QVector<LibreConnect::LibraryEntry> LibraryModel::entriesForCourse(const QString &courseFilter) const
+{
+    const QString trimmed = courseFilter.trimmed();
+    CourseFilterKind kind = CourseFilterKind::NamedFolder;
+    QString folderName;
+    if (trimmed.isEmpty() || isAllCoursesAlias(trimmed)) {
+        kind = CourseFilterKind::All;
+    } else if (isGeneralCourseAlias(trimmed)) {
+        kind = CourseFilterKind::General;
+    } else {
+        folderName = trimmed;
+    }
+
+    QVector<LibreConnect::LibraryEntry> out;
+    out.reserve(m_allEntries.size());
+    for (const LibreConnect::LibraryEntry &e : m_allEntries) {
+        if (kind == CourseFilterKind::General && !e.isGeneralCourse) {
+            continue;
+        }
+        if (kind == CourseFilterKind::NamedFolder && (e.isGeneralCourse || e.courseName != folderName)) {
+            continue;
+        }
+        out.push_back(e);
+    }
+    return out;
+}
+
+QStringList LibraryModel::sessionPathsForCourse(const QString &courseFilter) const
+{
+    const QVector<LibreConnect::LibraryEntry> entries = entriesForCourse(courseFilter);
+    QStringList paths;
+    paths.reserve(entries.size());
+    for (const LibreConnect::LibraryEntry &e : entries) {
+        paths.append(e.filePath);
+    }
+    return paths;
 }
 
 QString LibraryModel::adjacentSessionPath(int delta) const

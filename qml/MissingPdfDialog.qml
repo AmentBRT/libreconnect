@@ -22,6 +22,13 @@ Rectangle {
     }
 
     color: "#cc05080f"
+    Accessible.role: Accessible.Dialog
+    Accessible.name: root.whiteboardEngine.promptTargetIsPowerPoint
+                     ? qsTr("Instructor PowerPoint is missing from this ZIP")
+                     : qsTr("Instructor PDF is missing from this ZIP")
+    function focusPrimaryControl() { serverInput.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: if (visible) Qt.callLater(root.focusPrimaryControl)
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     // Absorb clicks behind the modal card
     MouseArea {
@@ -59,7 +66,9 @@ Rectangle {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Instructor PDF is missing from this ZIP")
+                    text: root.whiteboardEngine.promptTargetIsPowerPoint
+                          ? qsTr("Instructor PowerPoint is missing from this ZIP")
+                          : qsTr("Instructor PDF is missing from this ZIP")
                     font.pixelSize: 16
                     font.bold: true
                     color: "#f8fafc"
@@ -99,6 +108,9 @@ Rectangle {
                     TextInput {
                         id: serverInput
                         anchors.fill: parent
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("University server URL")
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
                         verticalAlignment: TextInput.AlignVCenter
@@ -199,18 +211,23 @@ Rectangle {
                     AppButton {
                         Layout.fillWidth: true
                         enabled: !root.webSession.downloading
-                        text: qsTr("Choose PDF Manually")
+                        text: root.whiteboardEngine.promptTargetIsPowerPoint
+                              ? qsTr("Choose PowerPoint or PDF")
+                              : qsTr("Choose PDF Manually")
                         onClicked: {
                             const targetId = root.whiteboardEngine.promptTargetPdfCtId
                             root.webSession.clearLastError()
-                            root.closed()
                             root.manualPickRequested(targetId)
                         }
                     }
 
                     AppButton {
                         Layout.fillWidth: true
-                        text: root.webSession.downloading ? qsTr("Cancel Download") : qsTr("Continue Without PDF")
+                        text: root.webSession.downloading
+                              ? qsTr("Cancel Download")
+                              : (root.whiteboardEngine.promptTargetIsPowerPoint
+                                 ? qsTr("Continue Without Slides")
+                                 : qsTr("Continue Without PDF"))
                         onClicked: {
                             if (root.webSession.downloading) {
                                 root.webSession.cancelDownload()

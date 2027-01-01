@@ -10,8 +10,54 @@ Item {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
     property var deepFilterManager: null
+    property var transcriptModel: null
+    property var silenceSkipper: null
     required property LibraryModel libraryModel
+    property var announcer: null
     property bool fullscreenMode: false
+    property string lastAnnouncedSlideKey: ""
+
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Class player")
+
+    function focusPrimaryControl() {
+        if (root.mediaReady) {
+            playPauseBtn.forceActiveFocus(Qt.TabFocusReason)
+        } else {
+            seekSlider.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
+
+    function announceStatus() {
+        if (!root.announcer) {
+            return
+        }
+        if (!root.mediaReady) {
+            root.announcer.announcePolite(qsTr("No class loaded. Press Open ZIP to select a recording."))
+            return
+        }
+        const stateStr = mpv.playing ? qsTr("Playing") : qsTr("Paused")
+        const timeStr = root.announcer.formatTimePositionSpoken(mpv.position, root.effectiveDuration)
+        const speedStr = qsTr("Speed %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0"))
+        const volStr = mpv.muted ? qsTr("Muted") : qsTr("Volume %1 percent").arg(Math.round(mpv.volume))
+        const wb = root.timelineEngine.whiteboardEngine
+        let slideStr = ""
+        if (wb.hasContent) {
+            if (wb.currentContentIsPdf) {
+                const label = wb.currentContentIsPowerPoint
+                              ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                              : qsTr("Page %1").arg(wb.currentPdfPage)
+                slideStr = wb.currentSlideTitle !== "" ? (label + ", " + wb.currentSlideTitle) : label
+            } else {
+                slideStr = qsTr("Whiteboard page %1").arg(wb.currentWbPage)
+            }
+        }
+        const parts = [stateStr, timeStr, speedStr, volStr]
+        if (slideStr !== "") {
+            parts.push(slideStr)
+        }
+        root.announcer.announcePolite(parts.join(". "))
+    }
 
     property var currentBookmarks: []
     property bool preScrubPlaying: false
@@ -20,12 +66,48 @@ Item {
     property bool showRemainingTime: false
     property bool followPdfZoom: root.appSettings.defaultFollowPdfZoom
     property bool darkBoard: root.appSettings.defaultDarkBoard
+    property bool webcamVisible: true
+    property bool webcamExpanded: false
+    property double basePlaybackSpeed: root.appSettings.defaultPlaybackSpeed
+    property bool silenceSkippingActive: false
+    property double lastSoftJumpWallMs: 0
+    property double manualSeekHoldUntilMs: 0
 
+    readonly property double currentPosition: mpv.position
     readonly property bool mediaReady: root.timelineEngine.loaded && !root.timelineEngine.loading
+    readonly property bool hasPrimaryStageContent: mpv.videoActive || root.timelineEngine.whiteboardEngine.hasContent
+    readonly property bool webcamAvailable: root.mediaReady && root.timelineEngine.hasWebcam
+    readonly property bool webcamInMainStage: webcamLoader.item ? webcamLoader.item.inMainStage : false
     readonly property bool compactControls: root.width < 920
     readonly property bool ultraCompactControls: root.width < 640
     readonly property double effectiveDuration: Math.max(1.0, mpv.duration > 0 ? mpv.duration : root.timelineEngine.totalDuration)
     readonly property int positionSec: Math.floor(mpv.position)
+
+    component DarkMenuItem: MenuItem {
+        id: menuItemControl
+        width: parent ? parent.width : 220
+        implicitWidth: Math.max(160, itemLabel.implicitWidth + leftPadding + rightPadding)
+        implicitHeight: 34
+        leftPadding: 12
+        rightPadding: 12
+        hoverEnabled: true
+
+        contentItem: Text {
+            id: itemLabel
+            width: Math.max(0, menuItemControl.availableWidth)
+            text: menuItemControl.text
+            font.pixelSize: 12
+            color: menuItemControl.highlighted ? "#ffffff" : "#e2e8f0"
+            horizontalAlignment: menuItemControl.LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        background: Rectangle {
+            radius: 6
+            color: menuItemControl.highlighted ? "#1e293b" : "transparent"
+        }
+    }
 
     signal openZipRequested()
     signal openPdfRequested()
@@ -44,6 +126,9 @@ Item {
 
     function showOsd(icon, message) {
         osdPill.show(icon, message)
+        if (root.announcer && message && String(message).trim() !== "") {
+            root.announcer.announcePolite(message)
+        }
     }
 
     function saveCurrentProgress() {
@@ -63,24 +148,60 @@ Item {
         root.currentBookmarks = path !== "" ? root.appSettings.loadBookmarks(path) : []
     }
 
-    function loadTimeline() {
+    function loadTimeline(initialSeekSec) {
         mpv.loadFromTimeline(root.timelineEngine)
-        mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
+        root.basePlaybackSpeed = root.appSettings.defaultPlaybackSpeed
+        root.silenceSkippingActive = false
+        mpv.setSpeed(root.basePlaybackSpeed)
         mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
         root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
         root.darkBoard = root.appSettings.defaultDarkBoard
+        root.webcamVisible = true
+        root.webcamExpanded = false
         root.timelineEngine.whiteboardEngine.updatePosition(0.0)
         root.reloadBookmarks()
 
-        const path = root.timelineEngine.archivePath
-        if (path !== "") {
-            const savedPos = root.appSettings.loadResumePosition(path)
-            const dur = root.effectiveDuration
-            if (savedPos >= 5.0 && savedPos < dur - 10.0) {
-                mpv.seek(savedPos)
-                root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
+        const dur = root.effectiveDuration
+        if (initialSeekSec !== undefined && initialSeekSec !== null && initialSeekSec >= 0.0) {
+            const targetSec = Math.max(0.0, Math.min(dur, Number(initialSeekSec)))
+            mpv.seek(targetSec)
+            root.timelineEngine.whiteboardEngine.updatePosition(targetSec)
+            root.showOsd("⏱", root.formatTime(targetSec))
+        } else {
+            const path = root.timelineEngine.archivePath
+            if (path !== "") {
+                const savedPos = root.appSettings.loadResumePosition(path)
+                if (savedPos >= 5.0 && savedPos < dur - 10.0) {
+                    mpv.seek(savedPos)
+                    root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
+                }
             }
         }
+        if (webcamLoader.item) {
+            webcamLoader.item.reloadFromTimeline()
+        }
+        root.wakeHud()
+    }
+
+    function toggleWebcam() {
+        if (!root.webcamAvailable) {
+            return
+        }
+        root.webcamVisible = !root.webcamVisible
+        if (!root.webcamVisible) {
+            root.webcamExpanded = false
+        }
+        root.showOsd("📷", root.webcamVisible ? qsTr("Webcam: On") : qsTr("Webcam: Hidden"))
+        root.wakeHud()
+    }
+
+    function toggleWebcamExpanded() {
+        if (!root.webcamAvailable || !root.webcamVisible || !root.hasPrimaryStageContent) {
+            return
+        }
+        root.webcamExpanded = !root.webcamExpanded
+        root.showOsd(root.webcamExpanded ? "⤢" : "⤡",
+                     root.webcamExpanded ? qsTr("Webcam: Main stage") : qsTr("Webcam: Picture-in-picture"))
         root.wakeHud()
     }
 
@@ -97,6 +218,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const clamped = Math.max(0.0, Math.min(root.effectiveDuration, sec))
         mpv.seek(clamped)
         root.showOsd("⏱", root.formatTime(clamped))
@@ -107,6 +229,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const target = Math.max(0.0, Math.min(root.effectiveDuration, mpv.position + deltaSec))
         mpv.seek(target)
         const sign = deltaSec >= 0 ? "+" : ""
@@ -119,6 +242,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const target = Math.max(0.0, Math.min(root.effectiveDuration, root.effectiveDuration * percent))
         mpv.seek(target)
         root.showOsd("🎯", qsTr("%1%  (%2)").arg(Math.round(percent * 100)).arg(root.formatTime(target)))
@@ -144,12 +268,103 @@ Item {
         root.wakeHud()
     }
 
+    function applyEffectivePlaybackSpeed() {
+        if (!root.mediaReady) {
+            root.silenceSkippingActive = false
+            return
+        }
+        const silEnd = (root.appSettings.smartSilenceSkip
+                        && mpv.playing
+                        && !seekSlider.pressed
+                        && root.silenceSkipper
+                        && root.silenceSkipper.ready)
+                       ? root.silenceSkipper.silenceEndAt(mpv.position)
+                       : -1.0
+        const canSkip = silEnd > mpv.position
+
+        // Hybrid soft jump: for long uninterrupted silences (> 5 s remaining), jump smoothly
+        // to just before the next spoken word while respecting a cooldown and manual-seek hold.
+        if (canSkip && root.appSettings.silenceSoftJump) {
+            const remainingSil = silEnd - mpv.position
+            const nowMs = Date.now()
+            if (remainingSil >= 5.0
+                && (nowMs - root.lastSoftJumpWallMs) >= 1200
+                && nowMs >= root.manualSeekHoldUntilMs) {
+                const jumpTarget = Math.min(root.effectiveDuration - 0.2,
+                                            Math.max(mpv.position + 0.5, silEnd - 0.15))
+                if (jumpTarget > mpv.position + 0.5) {
+                    const jumpedSec = Math.round(jumpTarget - mpv.position)
+                    root.lastSoftJumpWallMs = nowMs
+                    root.silenceSkippingActive = false
+                    if (Math.abs(mpv.speed - root.basePlaybackSpeed) > 0.02) {
+                        mpv.setSpeed(root.basePlaybackSpeed)
+                    }
+                    mpv.seek(jumpTarget)
+                    root.showOsd("⏩", qsTr("Skipped %1s of silence").arg(jumpedSec))
+                    return
+                }
+            }
+        }
+
+        const boostSpeed = Math.max(root.basePlaybackSpeed, root.appSettings.silenceSkipSpeed)
+        const targetSpeed = canSkip ? boostSpeed : root.basePlaybackSpeed
+        root.silenceSkippingActive = canSkip && (boostSpeed > root.basePlaybackSpeed + 0.05)
+        if (Math.abs(mpv.speed - targetSpeed) > 0.02) {
+            mpv.setSpeed(targetSpeed)
+        }
+    }
+
+    function setSilenceSkipSpeedPreset(val) {
+        root.appSettings.silenceSkipSpeed = val
+        if (!root.appSettings.smartSilenceSkip) {
+            root.appSettings.smartSilenceSkip = true
+        }
+        root.applyEffectivePlaybackSpeed()
+        root.showOsd("⏩", qsTr("Silence skip speed: %1x").arg(root.appSettings.silenceSkipSpeed.toFixed(1)))
+        root.wakeHud()
+    }
+
+    function cycleSilenceSkipSpeed() {
+        const presets = [2.0, 2.5, 3.0, 4.0]
+        let next = presets[0]
+        for (let i = 0; i < presets.length; i++) {
+            if (root.appSettings.silenceSkipSpeed < presets[i] - 0.05) {
+                next = presets[i]
+                break
+            }
+        }
+        root.setSilenceSkipSpeedPreset(next)
+    }
+
+    function toggleSmartSilenceSkip() {
+        const next = !root.appSettings.smartSilenceSkip
+        root.appSettings.smartSilenceSkip = next
+        if (next && root.mediaReady && root.silenceSkipper
+            && !root.silenceSkipper.ready && !root.silenceSkipper.analyzing) {
+            root.silenceSkipper.analyzeAudioIfNeeded(root.timelineEngine)
+        }
+        root.applyEffectivePlaybackSpeed()
+        if (next) {
+            if (root.silenceSkipper && root.silenceSkipper.analyzing) {
+                root.showOsd("⏩", qsTr("Smart silence skip: Analyzing audio..."))
+            } else {
+                root.showOsd("⏩", qsTr("Smart silence skip: On (%1x)")
+                                     .arg(root.appSettings.silenceSkipSpeed.toFixed(1)))
+            }
+        } else {
+            root.showOsd("⏩", qsTr("Smart silence skip: Off"))
+        }
+        root.wakeHud()
+    }
+
     function setSpeed(val) {
         if (!root.mediaReady) {
             return
         }
-        mpv.setSpeed(val)
-        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
+        const clamped = Math.max(0.5, Math.min(3.0, Math.round(Number(val) * 20) / 20))
+        root.basePlaybackSpeed = clamped
+        root.applyEffectivePlaybackSpeed()
+        root.showOsd("⚡", qsTr("Speed: %1x").arg(root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0")))
         root.wakeHud()
     }
 
@@ -157,15 +372,14 @@ Item {
         if (!root.mediaReady) {
             return
         }
-        mpv.stepSpeed(delta)
-        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
-        root.wakeHud()
+        const next = Math.max(0.5, Math.min(3.0, Math.round((root.basePlaybackSpeed + delta) * 20) / 20))
+        root.setSpeed(next)
     }
 
     function cycleSpeed() {
         const presets = [1.0, 1.25, 1.5, 1.75, 2.0]
         for (let i = 0; i < presets.length; i++) {
-            if (mpv.speed < presets[i] - 0.05) {
+            if (root.basePlaybackSpeed < presets[i] - 0.05) {
                 root.setSpeed(presets[i])
                 return
             }
@@ -181,7 +395,9 @@ Item {
         let label = qsTr("Bookmark")
         if (wb.hasContent) {
             if (wb.currentContentIsPdf) {
-                label = qsTr("PDF Page %1").arg(wb.currentPdfPage)
+                label = wb.currentContentIsPowerPoint
+                        ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                        : qsTr("PDF Page %1").arg(wb.currentPdfPage)
             } else {
                 label = qsTr("Board %1").arg(wb.currentWbPage)
             }
@@ -251,11 +467,57 @@ Item {
     }
 
     Connections {
+        target: root.timelineEngine.whiteboardEngine
+        function onCurrentPdfPageChanged() {
+            const wb = root.timelineEngine.whiteboardEngine
+            if (!root.mediaReady || !wb.currentContentIsPdf || !root.announcer) {
+                return
+            }
+            const key = "pdf:" + wb.currentCtId + ":" + wb.currentPdfPage
+            if (key === root.lastAnnouncedSlideKey) {
+                return
+            }
+            root.lastAnnouncedSlideKey = key
+            const pageLabel = wb.currentContentIsPowerPoint
+                              ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                              : qsTr("PDF page %1").arg(wb.currentPdfPage)
+            const msg = wb.currentSlideTitle !== "" ? (pageLabel + ": " + wb.currentSlideTitle) : pageLabel
+            root.announcer.announcePolite(msg)
+        }
+        function onCurrentWbPageChanged() {
+            const wb = root.timelineEngine.whiteboardEngine
+            if (!root.mediaReady || wb.currentContentIsPdf || !wb.hasContent || !root.announcer) {
+                return
+            }
+            const key = "wb:" + wb.currentCtId + ":" + wb.currentWbPage
+            if (key === root.lastAnnouncedSlideKey) {
+                return
+            }
+            root.lastAnnouncedSlideKey = key
+            root.announcer.announcePolite(qsTr("Whiteboard page %1").arg(wb.currentWbPage))
+        }
+    }
+
+    Connections {
         target: root.appSettings
         function onDefaultPlaybackSpeedChanged() {
+            root.basePlaybackSpeed = root.appSettings.defaultPlaybackSpeed
             if (root.timelineEngine.loaded) {
-                mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
+                root.applyEffectivePlaybackSpeed()
             }
+        }
+        function onSmartSilenceSkipChanged() {
+            if (root.appSettings.smartSilenceSkip && root.mediaReady && root.silenceSkipper
+                && !root.silenceSkipper.ready && !root.silenceSkipper.analyzing) {
+                root.silenceSkipper.analyzeAudioIfNeeded(root.timelineEngine)
+            }
+            root.applyEffectivePlaybackSpeed()
+        }
+        function onSilenceSkipSpeedChanged() {
+            root.applyEffectivePlaybackSpeed()
+        }
+        function onSilenceSoftJumpChanged() {
+            root.applyEffectivePlaybackSpeed()
         }
         function onDefaultFollowPdfZoomChanged() {
             root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
@@ -265,6 +527,14 @@ Item {
         }
         function onDefaultVoiceEnhanceModeChanged() {
             mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
+        }
+    }
+
+    Connections {
+        target: root.silenceSkipper
+        enabled: root.silenceSkipper !== null
+        function onStateChanged() {
+            root.applyEffectivePlaybackSpeed()
         }
     }
 
@@ -291,15 +561,32 @@ Item {
                 onPositionChanged: {
                     root.timelineEngine.chatModel.updatePlaybackRecordingTime(position)
                     root.timelineEngine.whiteboardEngine.updatePosition(position)
+                    if (root.transcriptModel) {
+                        root.transcriptModel.updatePosition(position)
+                    }
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(position, mpv.playing, mpv.speed, false)
+                    }
+                    root.applyEffectivePlaybackSpeed()
                 }
 
                 onPlayingChanged: {
+                    root.applyEffectivePlaybackSpeed()
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(mpv.position, playing, mpv.speed, false)
+                    }
                     if (!playing) {
                         root.saveCurrentProgress()
                         root.hudVisible = true
                         hudHideTimer.stop()
                     } else if (root.fullscreenMode) {
                         hudHideTimer.restart()
+                    }
+                }
+
+                onSpeedChanged: {
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(mpv.position, mpv.playing, speed, false)
                     }
                 }
             }
@@ -328,24 +615,32 @@ Item {
                             color: root.timelineEngine.whiteboardEngine.currentContentIsPdf ? "#172554" : "#2e1065"
                             border.width: 1
                             border.color: root.timelineEngine.whiteboardEngine.currentContentIsPdf ? "#1d4ed8" : "#7c3aed"
-                            implicitWidth: contentBadgeRow.implicitWidth + 16
+                            Layout.maximumWidth: 260
+                            implicitWidth: Math.min(260, contentBadgeRow.implicitWidth + 16)
                             implicitHeight: 28
 
                             RowLayout {
                                 id: contentBadgeRow
-                                anchors.centerIn: parent
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
                                 spacing: 6
 
                                 Label {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 170
                                     text: root.timelineEngine.whiteboardEngine.currentContentName
                                     color: "#f8fafc"
                                     font.pixelSize: 12
                                     font.bold: true
+                                    elide: Text.ElideRight
                                 }
 
                                 Label {
                                     text: root.timelineEngine.whiteboardEngine.currentContentIsPdf
-                                          ? qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
+                                          ? (root.timelineEngine.whiteboardEngine.currentContentIsPowerPoint
+                                             ? qsTr("• Slide %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
+                                             : qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage))
                                           : qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentWbPage)
                                     color: "#cbd5e1"
                                     font.pixelSize: 12
@@ -361,11 +656,27 @@ Item {
 
                         Label {
                             Layout.fillWidth: true
-                            text: root.timelineEngine.whiteboardEngine.pdfStatusMessage !== ""
-                                  ? root.timelineEngine.whiteboardEngine.pdfStatusMessage
-                                  : (root.timelineEngine.whiteboardEngine.currentContentIsPdf && !root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it")
-                                     : "")
+                            text: {
+                                const wb = root.timelineEngine.whiteboardEngine
+                                if (wb.pdfLoading) {
+                                    return wb.pdfStatusMessage
+                                }
+                                if (wb.pdfLoaded && wb.currentContentIsPowerPoint && wb.currentSlideTitle !== "") {
+                                    return wb.currentSlideTitle
+                                }
+                                if (wb.pdfStatusMessage !== "") {
+                                    return wb.pdfStatusMessage
+                                }
+                                if (wb.currentContentIsPdf && !wb.pdfLoaded) {
+                                    if (wb.currentContentIsPowerPoint) {
+                                        return wb.currentSlideTitle !== ""
+                                               ? qsTr("%1 • Load .pptx or exported PDF to view slides").arg(wb.currentSlideTitle)
+                                               : qsTr("Adobe Connect does not bundle PowerPoint files in the ZIP; load the .pptx or exported PDF")
+                                    }
+                                    return qsTr("Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it")
+                                }
+                                return ""
+                            }
                             color: root.timelineEngine.whiteboardEngine.pdfLoading
                                    ? "#60a5fa"
                                    : (root.timelineEngine.whiteboardEngine.pdfLoaded ? "#4ade80" : "#94a3b8")
@@ -378,11 +689,19 @@ Item {
                             primary: root.timelineEngine.whiteboardEngine.expectedPdfName !== "" && !root.timelineEngine.whiteboardEngine.pdfLoaded
                             visible: root.timelineEngine.whiteboardEngine.expectedPdfName !== ""
                             enabled: !root.timelineEngine.whiteboardEngine.pdfLoading
-                            text: root.timelineEngine.whiteboardEngine.pdfLoading
-                                  ? qsTr("Loading PDF...")
-                                  : (root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("Change PDF")
-                                     : qsTr("Load PDF (%1)").arg(root.timelineEngine.whiteboardEngine.expectedPdfName))
+                            text: {
+                                const wb = root.timelineEngine.whiteboardEngine
+                                const isPpt = wb.expectedPdfIsPowerPoint
+                                if (wb.pdfLoading) {
+                                    return isPpt ? qsTr("Loading slides...") : qsTr("Loading PDF...")
+                                }
+                                if (wb.pdfLoaded) {
+                                    return isPpt ? qsTr("Change Slides") : qsTr("Change PDF")
+                                }
+                                return isPpt ? qsTr("Load Slides") : qsTr("Load PDF")
+                            }
+                            ToolTip.visible: hovered && root.timelineEngine.whiteboardEngine.expectedPdfName !== ""
+                            ToolTip.text: root.timelineEngine.whiteboardEngine.expectedPdfName
                             onClicked: root.openPdfRequested()
                         }
 
@@ -526,13 +845,38 @@ Item {
                                     id: bmChip
                                     required property var modelData
                                     required property int index
+                                    readonly property bool consumesSpaceKey: true
                                     anchors.verticalCenter: parent.verticalCenter
+                                    activeFocusOnTab: true
                                     radius: 6
                                     height: 28
                                     width: bmRow.implicitWidth + 14
                                     color: bmArea.containsMouse ? "#451a03" : "#291808"
-                                    border.width: 1
-                                    border.color: "#d97706"
+                                    border.width: bmChip.activeFocus ? 2 : 1
+                                    border.color: bmChip.activeFocus ? "#93c5fd" : "#d97706"
+
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: qsTr("Bookmark: %1 at %2").arg(bmChip.modelData.label).arg(root.formatTime(bmChip.modelData.timeSec))
+                                    Accessible.description: qsTr("Press Enter to jump, Delete to remove")
+                                    Accessible.focusable: true
+                                    Accessible.focused: bmChip.activeFocus
+
+                                    Keys.onReturnPressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onEnterPressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onSpacePressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onDeletePressed: (event) => {
+                                        root.removeBookmarkAt(bmChip.index)
+                                        event.accepted = true
+                                    }
 
                                     Row {
                                         id: bmRow
@@ -545,14 +889,32 @@ Item {
                                             color: "#fcd34d"
                                             font.pixelSize: 11
                                             font.bold: true
+                                            Accessible.ignored: true
                                         }
 
                                         Text {
+                                            id: bmDelBtn
+                                            readonly property bool consumesSpaceKey: true
                                             anchors.verticalCenter: parent.verticalCenter
+                                            activeFocusOnTab: true
                                             text: "✕"
-                                            color: bmDelArea.containsMouse ? "#f87171" : "#b45309"
+                                            color: (bmDelArea.containsMouse || bmDelBtn.activeFocus) ? "#f87171" : "#b45309"
                                             font.pixelSize: 11
                                             font.bold: true
+
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: qsTr("Remove bookmark %1").arg(bmChip.modelData.label)
+                                            Accessible.focusable: true
+                                            Accessible.focused: bmDelBtn.activeFocus
+
+                                            Keys.onReturnPressed: (event) => {
+                                                root.removeBookmarkAt(bmChip.index)
+                                                event.accepted = true
+                                            }
+                                            Keys.onSpacePressed: (event) => {
+                                                root.removeBookmarkAt(bmChip.index)
+                                                event.accepted = true
+                                            }
 
                                             MouseArea {
                                                 id: bmDelArea
@@ -632,11 +994,66 @@ Item {
                 y: root.fullscreenMode ? 24 : 58
             }
 
+            // Live Speech Subtitle Overlay (works on screenshare, whiteboard, PDF, and PPT)
+            Rectangle {
+                id: speechSubtitlePill
+                visible: root.mediaReady
+                         && root.appSettings.showSpeechSubtitles
+                         && root.transcriptModel !== null
+                         && root.transcriptModel.activeSubtitleText !== ""
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: root.fullscreenMode ? 132 : 48
+                width: Math.max(0, Math.min((parent ? parent.width : 0) - 48, speechSubLabel.implicitWidth + 32))
+                height: speechSubLabel.implicitHeight + 16
+                radius: 10
+                color: "#d9090d16"
+                border.width: 1
+                border.color: "#334155"
+                z: 18
+
+                Label {
+                    id: speechSubLabel
+                    anchors.centerIn: parent
+                    width: Math.max(0, Math.min((speechSubtitlePill.parent ? speechSubtitlePill.parent.width : 0) - 80, implicitWidth))
+                    text: root.transcriptModel ? root.transcriptModel.activeSubtitleText : ""
+                    textFormat: Text.PlainText
+                    color: "#f8fafc"
+                    font.pixelSize: 15
+                    font.weight: Font.Medium
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    lineHeight: 1.35
+                }
+            }
+
+            // Lazy Instructor Webcam Stage / Picture-in-Picture Overlay (zero overhead when absent)
+            Loader {
+                id: webcamLoader
+                anchors.fill: parent
+                active: root.webcamAvailable
+                z: item ? item.z : 0
+                sourceComponent: Component {
+                    WebcamStageOverlay {
+                        timelineEngine: root.timelineEngine
+                        webcamVisible: root.webcamVisible
+                        expanded: root.webcamExpanded
+                        hasPrimaryStageContent: root.hasPrimaryStageContent
+                        fullscreenMode: root.fullscreenMode
+                        masterPosition: mpv.position
+                        masterPlaying: mpv.playing
+                        masterSpeed: mpv.speed
+                        onToggleExpandRequested: root.toggleWebcamExpanded()
+                        onHideRequested: root.toggleWebcam()
+                    }
+                }
+            }
+
             // Loader-gated Stage Overlays (Empty State, Audio-Only Fallback, ZIP Loading)
             PlayerOverlays {
                 anchors.fill: parent
                 timelineEngine: root.timelineEngine
-                videoActive: mpv.videoActive
+                videoActive: mpv.videoActive || root.webcamInMainStage
                 activeTracksText: mpv.activeTracksText
                 onOpenZipRequested: root.openZipRequested()
             }
@@ -695,6 +1112,7 @@ Item {
                     LayoutMirroring.enabled: false
                     LayoutMirroring.childrenInherit: false
                     visible: root.timelineEngine.loaded
+                    Accessible.ignored: true
 
                     Rectangle {
                         anchors.fill: parent
@@ -754,6 +1172,7 @@ Item {
                         from: 0
                         to: root.effectiveDuration
                         enabled: root.mediaReady
+                        keyboardStepSeconds: root.appSettings.seekStepSeconds
                         sectionMarkers: root.timelineEngine.whiteboardEngine.contentSections
                         bookmarkMarkers: root.currentBookmarks
 
@@ -766,6 +1185,7 @@ Item {
                         }
                         onMoved: mpv.seek(value)
                         onScrubFinished: (targetValue) => {
+                            root.manualSeekHoldUntilMs = Date.now() + 2500
                             mpv.seek(targetValue)
                             if (root.preScrubPlaying) {
                                 mpv.play()
@@ -786,12 +1206,32 @@ Item {
 
                     // Clickable duration / remaining time label (inspired by KDE Haruna Footer.qml)
                     Label {
+                        id: durationToggleLbl
+                        readonly property bool consumesSpaceKey: true
+                        activeFocusOnTab: true
                         text: root.showRemainingTime
                               ? ("-" + root.formatTime(Math.max(0, seekSlider.to - root.positionSec)))
                               : root.formatTime(seekSlider.to)
-                        color: "#94a3b8"
+                        color: durationToggleLbl.activeFocus ? "#93c5fd" : "#94a3b8"
                         font.family: "monospace"
                         font.pixelSize: 12
+
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.showRemainingTime
+                                         ? qsTr("Remaining time: %1").arg(root.formatTime(Math.max(0, seekSlider.to - root.positionSec)))
+                                         : qsTr("Total duration: %1").arg(root.formatTime(seekSlider.to))
+                        Accessible.description: qsTr("Toggle between remaining time and total duration")
+                        Accessible.focusable: true
+                        Accessible.focused: durationToggleLbl.activeFocus
+
+                        Keys.onSpacePressed: (event) => {
+                            root.showRemainingTime = !root.showRemainingTime
+                            event.accepted = true
+                        }
+                        Keys.onReturnPressed: (event) => {
+                            root.showRemainingTime = !root.showRemainingTime
+                            event.accepted = true
+                        }
 
                         MouseArea {
                             anchors.fill: parent
@@ -810,6 +1250,7 @@ Item {
                         compact: true
                         visible: root.width >= 480
                         text: "⏮"
+                        Accessible.name: qsTr("Previous session in library")
                         enabled: root.libraryModel.hasPreviousSession
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Previous session in library")
@@ -817,11 +1258,14 @@ Item {
                     }
 
                     AppButton {
+                        id: playPauseBtn
                         primary: true
                         compact: true
                         text: root.ultraCompactControls
                               ? (mpv.playing ? "⏸" : "▶")
                               : (mpv.playing ? qsTr("⏸ Pause") : qsTr("▶ Play"))
+                        Accessible.name: mpv.playing ? qsTr("Pause") : qsTr("Play")
+                        Accessible.description: mpv.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                         ToolTip.visible: hovered && root.ultraCompactControls
                         ToolTip.text: mpv.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                         enabled: root.mediaReady
@@ -832,6 +1276,7 @@ Item {
                         compact: true
                         visible: root.width >= 480
                         text: "⏭"
+                        Accessible.name: qsTr("Next session in library")
                         enabled: root.libraryModel.hasNextSession
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Next session in library")
@@ -841,6 +1286,7 @@ Item {
                     AppButton {
                         compact: true
                         text: "\u2066-" + root.appSettings.seekStepSeconds + "s\u2069"
+                        Accessible.name: qsTr("Back %1 seconds").arg(root.appSettings.seekStepSeconds)
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Back %1s").arg(root.appSettings.seekStepSeconds)
@@ -850,6 +1296,7 @@ Item {
                     AppButton {
                         compact: true
                         text: "\u2066+" + root.appSettings.seekStepSeconds + "s\u2069"
+                        Accessible.name: qsTr("Forward %1 seconds").arg(root.appSettings.seekStepSeconds)
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Forward %1s").arg(root.appSettings.seekStepSeconds)
@@ -865,6 +1312,12 @@ Item {
                         AppButton {
                             compact: true
                             text: (mpv.muted || mpv.volume <= 0) ? "🔇" : (mpv.volume < 55 ? "🔉" : "🔊")
+                            Accessible.name: mpv.muted ? qsTr("Unmute") : qsTr("Mute")
+                            Accessible.description: mpv.muted
+                                                    ? qsTr("Unmute (M)")
+                                                    : qsTr("Volume: %1 percent").arg(Math.round(mpv.volume))
+                            Accessible.checkable: true
+                            Accessible.checked: mpv.muted
                             ToolTip.visible: hovered
                             ToolTip.text: mpv.muted
                                           ? qsTr("Unmute (M)")
@@ -924,10 +1377,27 @@ Item {
                               : (mpv.voiceEnhanceMode === 0
                                  ? qsTr("🎙 Voice Boost")
                                  : (mpv.voiceEnhanceMode === 1 ? qsTr("🎙 Clear") : qsTr("🎙 Studio")))
+                        Accessible.name: qsTr("Voice enhancement: %1").arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
+                        Accessible.description: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
+                                                    .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
                                           .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         onClicked: root.toggleVoiceBoost()
+                    }
+
+                    // Instructor Webcam Toggle (visible only when class has cameraVoip video tracks)
+                    AppButton {
+                        compact: true
+                        visible: root.webcamAvailable
+                        active: root.webcamVisible
+                        text: root.compactControls ? "📷" : qsTr("📷 Webcam")
+                        Accessible.name: root.webcamVisible ? qsTr("Hide instructor webcam") : qsTr("Show instructor webcam")
+                        Accessible.checkable: true
+                        Accessible.checked: root.webcamVisible
+                        ToolTip.visible: hovered
+                        ToolTip.text: root.webcamVisible ? qsTr("Hide instructor webcam") : qsTr("Show instructor webcam")
+                        onClicked: root.toggleWebcam()
                     }
 
                     // Quick Bookmark Button
@@ -935,6 +1405,8 @@ Item {
                         compact: true
                         enabled: root.mediaReady
                         text: root.compactControls ? "★" : qsTr("★ Bookmark")
+                        Accessible.name: qsTr("Add bookmark")
+                        Accessible.description: qsTr("Add bookmark at current time (B)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Add bookmark at current time (B)")
                         onClicked: root.addQuickBookmark()
@@ -946,6 +1418,8 @@ Item {
                         visible: root.width >= 420
                         enabled: root.mediaReady
                         text: root.compactControls ? "🎬" : qsTr("🎬 Export")
+                        Accessible.name: qsTr("Export video or audio")
+                        Accessible.description: qsTr("Export shareable MP4 video or audio (Ctrl+E)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Export shareable MP4 video or audio (Ctrl+E)")
                         onClicked: root.exportRequested()
@@ -953,12 +1427,108 @@ Item {
 
                     Item { Layout.fillWidth: true }
 
+                    // Smart Silence Skipper opt-in toggle (S) + right-click speed/soft-jump menu (Shift+S)
+                    AppButton {
+                        id: silenceSkipBtn
+                        compact: true
+                        visible: root.width >= 480 && root.silenceSkipper !== null
+                        enabled: root.mediaReady
+                        active: root.appSettings.smartSilenceSkip
+                        text: root.silenceSkippingActive
+                              ? ("\u2066⏩ " + mpv.speed.toFixed(1) + "x\u2069")
+                              : ((root.appSettings.smartSilenceSkip && root.silenceSkipper && root.silenceSkipper.analyzing)
+                                 ? "⏩ …"
+                                 : (root.compactControls ? "⏩" : qsTr("⏩ Skip Silence")))
+                        Accessible.name: root.appSettings.smartSilenceSkip
+                                         ? qsTr("Disable smart silence skipping")
+                                         : qsTr("Enable smart silence skipping")
+                        Accessible.checkable: true
+                        Accessible.checked: root.appSettings.smartSilenceSkip
+                        ToolTip.visible: hovered && !silenceSkipMenu.visible
+                        ToolTip.text: {
+                            const hint = qsTr("Right-click or Shift+S for speed & soft jump")
+                            if (!root.appSettings.smartSilenceSkip) {
+                                return qsTr("Smart silence skip (S): Off — speed up long pauses to %1x (%2)")
+                                       .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                       .arg(hint)
+                            }
+                            if (root.silenceSkipper && root.silenceSkipper.analyzing) {
+                                return qsTr("Smart silence skip (S): Analyzing audio pauses...")
+                            }
+                            if (root.silenceSkipper && root.silenceSkipper.ready && root.silenceSkipper.silenceCount > 0) {
+                                return qsTr("Smart silence skip (S): On (%1x) — %2 of silence detected (%3)")
+                                       .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                       .arg(root.formatTime(root.silenceSkipper.totalSilenceSec))
+                                       .arg(hint)
+                            }
+                            return qsTr("Smart silence skip (S): On (%1x) (%2)")
+                                   .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                   .arg(hint)
+                        }
+                        onClicked: root.toggleSmartSilenceSkip()
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: silenceSkipMenu.open()
+                        }
+
+                        Menu {
+                            id: silenceSkipMenu
+                            y: -implicitHeight - 6
+                            width: 240
+                            padding: 6
+                            background: Rectangle {
+                                radius: 10
+                                color: "#111622"
+                                border.width: 1
+                                border.color: "#283244"
+                            }
+
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 2.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 2.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(2.0)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 2.5) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 2.5x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(2.5)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 3.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 3.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(3.0)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 4.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 4.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(4.0)
+                            }
+                            MenuSeparator {
+                                contentItem: Rectangle {
+                                    implicitHeight: 1
+                                    color: "#1e2636"
+                                }
+                            }
+                            DarkMenuItem {
+                                text: (root.appSettings.silenceSoftJump ? "✓  " : "    ") + qsTr("Soft jump (> 5 s)")
+                                onTriggered: {
+                                    root.appSettings.silenceSoftJump = !root.appSettings.silenceSoftJump
+                                    if (root.appSettings.silenceSoftJump && !root.appSettings.smartSilenceSkip) {
+                                        root.appSettings.smartSilenceSkip = true
+                                    }
+                                    root.showOsd("⏩", root.appSettings.silenceSoftJump
+                                                      ? qsTr("Soft jump over long silences: On")
+                                                      : qsTr("Soft jump over long silences: Off"))
+                                }
+                            }
+                        }
+                    }
+
                     // Speed step & presets
                     AppButton {
                         compact: true
                         visible: !root.ultraCompactControls
-                        enabled: root.mediaReady && mpv.speed > 0.51
+                        enabled: root.mediaReady && root.basePlaybackSpeed > 0.51
                         text: "−"
+                        Accessible.name: qsTr("Decrease playback speed")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Decrease speed ([)")
                         onClicked: root.stepSpeed(-0.25)
@@ -967,9 +1537,10 @@ Item {
                     AppButton {
                         visible: root.compactControls
                         compact: true
-                        active: Math.abs(mpv.speed - 1.0) > 0.05
+                        active: Math.abs(root.basePlaybackSpeed - 1.0) > 0.05
                         enabled: root.mediaReady
-                        text: "\u2066" + mpv.speed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
+                        text: "\u2066" + root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
+                        Accessible.name: qsTr("Playback speed %1x").arg(root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0"))
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Change playback speed")
                         onClicked: root.cycleSpeed()
@@ -982,7 +1553,10 @@ Item {
                             required property double modelData
                             compact: true
                             text: modelData + "x"
-                            active: Math.abs(mpv.speed - modelData) < 0.05
+                            Accessible.name: qsTr("Playback speed %1x").arg(modelData)
+                            Accessible.checkable: true
+                            Accessible.checked: Math.abs(root.basePlaybackSpeed - modelData) < 0.05
+                            active: Math.abs(root.basePlaybackSpeed - modelData) < 0.05
                             enabled: root.mediaReady
                             onClicked: root.setSpeed(modelData)
                         }
@@ -991,8 +1565,9 @@ Item {
                     AppButton {
                         compact: true
                         visible: !root.ultraCompactControls
-                        enabled: root.mediaReady && mpv.speed < 2.99
+                        enabled: root.mediaReady && root.basePlaybackSpeed < 2.99
                         text: "+"
+                        Accessible.name: qsTr("Increase playback speed")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Increase speed (])")
                         onClicked: root.stepSpeed(0.25)
@@ -1003,6 +1578,9 @@ Item {
                         compact: true
                         active: root.fullscreenMode
                         text: root.fullscreenMode ? "⤡" : "⛶"
+                        Accessible.name: root.fullscreenMode ? qsTr("Exit fullscreen") : qsTr("Enter fullscreen")
+                        Accessible.checkable: true
+                        Accessible.checked: root.fullscreenMode
                         ToolTip.visible: hovered
                         ToolTip.text: root.fullscreenMode ? qsTr("Exit fullscreen (F / Esc)") : qsTr("Cinema fullscreen mode (F)")
                         onClicked: root.toggleFullscreenRequested()

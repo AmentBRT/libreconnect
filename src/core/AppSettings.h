@@ -19,6 +19,11 @@ class AppSettings : public QObject
     Q_PROPERTY(bool defaultVoiceBoost READ defaultVoiceBoost WRITE setDefaultVoiceBoost NOTIFY defaultVoiceBoostChanged)
     Q_PROPERTY(int defaultVoiceEnhanceMode READ defaultVoiceEnhanceMode WRITE setDefaultVoiceEnhanceMode NOTIFY defaultVoiceEnhanceModeChanged)
     Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterEnabledChanged)
+    Q_PROPERTY(QString tinyAsrModel READ tinyAsrModel WRITE setTinyAsrModel NOTIFY tinyAsrModelChanged)
+    Q_PROPERTY(bool showSpeechSubtitles READ showSpeechSubtitles WRITE setShowSpeechSubtitles NOTIFY showSpeechSubtitlesChanged)
+    Q_PROPERTY(bool smartSilenceSkip READ smartSilenceSkip WRITE setSmartSilenceSkip NOTIFY smartSilenceSkipChanged)
+    Q_PROPERTY(double silenceSkipSpeed READ silenceSkipSpeed WRITE setSilenceSkipSpeed NOTIFY silenceSkipSpeedChanged)
+    Q_PROPERTY(bool silenceSoftJump READ silenceSoftJump WRITE setSilenceSoftJump NOTIFY silenceSoftJumpChanged)
     Q_PROPERTY(int settingsVersion READ settingsVersion CONSTANT)
     Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
     Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
@@ -65,6 +70,21 @@ public:
     bool deepFilterEnabled() const { return m_deepFilterEnabled; }
     void setDeepFilterEnabled(bool enabled);
 
+    QString tinyAsrModel() const { return m_tinyAsrModel; }
+    void setTinyAsrModel(const QString &modelId);
+
+    bool showSpeechSubtitles() const { return m_showSpeechSubtitles; }
+    void setShowSpeechSubtitles(bool show);
+
+    bool smartSilenceSkip() const { return m_smartSilenceSkip; }
+    void setSmartSilenceSkip(bool enabled);
+
+    double silenceSkipSpeed() const { return m_silenceSkipSpeed; }
+    void setSilenceSkipSpeed(double speed);
+
+    bool silenceSoftJump() const { return m_silenceSoftJump; }
+    void setSilenceSoftJump(bool enabled);
+
     Q_INVOKABLE QString voiceEnhanceModeLabel(int mode) const;
     int settingsVersion() const { return kCurrentSettingsVersion; }
 
@@ -109,6 +129,11 @@ signals:
     void defaultVoiceBoostChanged();
     void defaultVoiceEnhanceModeChanged();
     void deepFilterEnabledChanged();
+    void tinyAsrModelChanged();
+    void showSpeechSubtitlesChanged();
+    void smartSilenceSkipChanged();
+    void silenceSkipSpeedChanged();
+    void silenceSoftJumpChanged();
     void promptMissingPdfChanged();
     void rememberedPdfCountChanged();
     void resumePositionsChanged();
@@ -126,6 +151,11 @@ private:
     bool m_defaultDarkBoard = false;
     int m_defaultVoiceEnhanceMode = VoiceOff;
     bool m_deepFilterEnabled = false;
+    QString m_tinyAsrModel = QStringLiteral("en-fa");
+    bool m_showSpeechSubtitles = true;
+    bool m_smartSilenceSkip = false;
+    double m_silenceSkipSpeed = 2.5;
+    bool m_silenceSoftJump = false;
     bool m_promptMissingPdf = true;
     int m_rememberedPdfCount = 0;
     bool m_autoRecordLiveSessions = false;

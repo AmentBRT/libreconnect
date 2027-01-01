@@ -794,7 +794,10 @@ void WebSessionManager::failPdfDownload(int httpStatus,
     }
 }
 
-void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QString &fileName, int targetCtId)
+void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData,
+                                             const QString &fileName,
+                                             int targetCtId,
+                                             const QString &detectedExt)
 {
     m_webPdfPending = false;
     m_webPdfDownloadAccepted = false;
@@ -804,7 +807,7 @@ void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QS
     QDir(m_downloadsDir).mkpath(QStringLiteral("."));
     QString safeName;
     const QString outPath = LibreConnect::DownloadPayloadUtils::buildSafePdfOutputPath(
-        m_downloadsDir, fileName, &safeName);
+        m_downloadsDir, fileName, &safeName, detectedExt);
     if (outPath.isEmpty()) {
         m_downloadProgress = 0.0;
         m_downloadStatusText.clear();
@@ -928,15 +931,12 @@ bool WebSessionManager::tryHandleWebDownload(QObject *downloadObj)
             emit webEnginePdfCancelRequested();
 
             QByteArray pdfData;
-            bool isPdf = rawData.startsWith("%PDF-");
-            if (isPdf) {
-                pdfData = rawData;
-            } else if (rawData.startsWith("PK\x03\x04")) {
-                isPdf = extractPdfFromZipBytes(rawData, pdfData);
-            }
+            QString detectedExt;
+            const bool isSlideDoc = LibreConnect::DownloadPayloadUtils::extractSlideDocumentFromBytes(
+                rawData, pdfData, &detectedExt);
 
-            if (!isPdf) {
-                qInfo().noquote() << "[PdfDownload WebEngine] non-PDF file received:" << downloadedPath
+            if (!isSlideDoc) {
+                qInfo().noquote() << "[PdfDownload WebEngine] non-slide file received:" << downloadedPath
                                   << "bytes=" << rawData.size()
                                   << "preview=" << QString::fromUtf8(rawData.left(250)).simplified();
                 failPdfDownload(200,
@@ -947,7 +947,7 @@ bool WebSessionManager::tryHandleWebDownload(QObject *downloadObj)
                                 rawData);
                 return;
             }
-            saveVerifiedPdfBytes(pdfData, fileName, targetCtId);
+            saveVerifiedPdfBytes(pdfData, fileName, targetCtId, detectedExt);
         } else if (state == QWebEngineDownloadRequest::DownloadCancelled ||
                    state == QWebEngineDownloadRequest::DownloadInterrupted) {
             if (m_activeWebDownload != dlPtr) {
@@ -1137,14 +1137,11 @@ void WebSessionManager::startPdfRequestAttempt(const QUrl &initialUrl,
         }
 
         QByteArray pdfData;
-        bool isPdf = rawData.startsWith("%PDF-");
-        if (isPdf) {
-            pdfData = rawData;
-        } else if (rawData.startsWith("PK\x03\x04")) {
-            isPdf = extractPdfFromZipBytes(rawData, pdfData);
-        }
+        QString detectedExt;
+        const bool isSlideDoc = LibreConnect::DownloadPayloadUtils::extractSlideDocumentFromBytes(
+            rawData, pdfData, &detectedExt);
 
-        if (!isPdf) {
+        if (!isSlideDoc) {
             QString preview = QString::fromUtf8(rawData.left(250)).simplified();
             if (preview.isEmpty() && !rawData.isEmpty()) {
                 preview = QStringLiteral("hex:") + QString::fromLatin1(rawData.left(32).toHex(' '));
@@ -1211,7 +1208,7 @@ void WebSessionManager::startPdfRequestAttempt(const QUrl &initialUrl,
             return;
         }
 
-        saveVerifiedPdfBytes(pdfData, fileName, targetCtId);
+        saveVerifiedPdfBytes(pdfData, fileName, targetCtId, detectedExt);
     });
 }
 

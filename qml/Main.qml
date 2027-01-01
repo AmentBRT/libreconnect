@@ -13,6 +13,8 @@ ApplicationWindow {
     property var instanceGuard: null
     required property AppSettings settingsStore
     required property TranslationManager translationStore
+    property AiPromptStore promptStore: null
+    readonly property AiPromptStore activePromptStore: root.promptStore ? root.promptStore : fallbackPromptStore
     property string pendingLiveUrl: ""
     property string pendingLiveRawUrl: ""
     property string toastMessage: ""
@@ -22,11 +24,14 @@ ApplicationWindow {
     property bool showLanguagePicker: false
     property bool showMissingPdfPrompt: false
     property bool showSettings: false
+    property bool showPromptManager: false
     property bool showBatchDownload: false
     property bool showExportDialog: false
     property bool fullscreenMode: false
     property int preFullscreenVisibility: Window.Windowed
     property int pendingManualPdfCtId: -1
+    property string pendingSeekPath: ""
+    property double pendingSeekSec: -1.0
 
     // Responsive layout breakpoints for split-screen & narrow windows
     readonly property bool compactHeader: root.width < 1060
@@ -40,6 +45,7 @@ ApplicationWindow {
     readonly property bool modalOpen: root.showLanguagePicker
                                       || root.showMissingPdfPrompt
                                       || root.showSettings
+                                      || root.showPromptManager
                                       || root.showBatchDownload
                                       || root.showExportDialog
                                       || libraryPanel.modalOpen
@@ -48,14 +54,25 @@ ApplicationWindow {
     readonly property bool anyLibrarySearchFocused: libraryPanel.searchFocused
                                                     || (overlayLibraryLoader.item ? overlayLibraryLoader.item.searchFocused : false)
 
+    property int lastLandmarkIndex: 0
+
+    readonly property bool focusedControlConsumesText: a11y.itemConsumesTextInput(root.activeFocusItem)
+    readonly property bool focusedControlConsumesSpace: a11y.itemConsumesSpaceKey(root.activeFocusItem)
+    readonly property bool focusedControlConsumesArrows: a11y.itemConsumesArrowKeys(root.activeFocusItem)
+
     readonly property bool playerShortcutsEnabled: root.currentTab === 0
                                                    && !root.modalOpen
                                                    && !root.anyLibrarySearchFocused
+                                                   && !root.focusedControlConsumesText
 
-    function openArchiveSafely(pathOrUrl) {
+    function openArchiveSafely(pathOrUrl, keepPendingSeek) {
         const target = String(pathOrUrl || "").trim()
         if (target === "") {
             return
+        }
+        if (!keepPendingSeek) {
+            root.pendingSeekPath = ""
+            root.pendingSeekSec = -1.0
         }
         playerView.saveCurrentProgress()
         root.currentTab = 0
@@ -66,9 +83,31 @@ ApplicationWindow {
         engine.openZip(target)
     }
 
+    function openArchiveAt(pathOrUrl, startSec) {
+        const target = String(pathOrUrl || "").trim()
+        const sec = Math.max(0.0, Number(startSec || 0.0))
+        if (target === "") {
+            return
+        }
+        if (engine.loaded && !engine.loading && engine.archivePath === target) {
+            root.currentTab = 0
+            if (root.overlayDrawerMode) {
+                settingsStore.libraryPanelVisible = false
+            }
+            playerView.seekToSeconds(sec)
+            return
+        }
+        root.pendingSeekPath = target
+        root.pendingSeekSec = sec
+        root.openArchiveSafely(target, true)
+    }
+
     function openExportDialog() {
         if (!videoExporter.exporting) {
             videoExporter.resetStatus()
+        }
+        if (!deckPdfStore.exporting) {
+            deckPdfStore.resetStatus()
         }
         root.showExportDialog = true
     }
@@ -77,6 +116,41 @@ ApplicationWindow {
         root.toastMessage = msg
         root.toastIsError = Boolean(isError)
         toastHideTimer.restart()
+        if (msg && String(msg).trim() !== "") {
+            a11y.announce(msg, Boolean(isError))
+        }
+    }
+
+    function cycleLandmark(direction) {
+        const targets = []
+        if (!root.fullscreenMode) {
+            targets.push({ name: qsTr("Main navigation toolbar"), focusFn: () => appHeader.focusPrimaryControl() })
+        }
+        if (root.currentTab === 0) {
+            if (libraryPanel.visible) {
+                targets.push({ name: qsTr("Course library"), focusFn: () => libraryPanel.focusPrimaryControl() })
+            }
+            targets.push({ name: qsTr("Class player controls"), focusFn: () => playerView.focusPrimaryControl() })
+            if (chatPanel.visible) {
+                targets.push({ name: qsTr("Class chat and transcript"), focusFn: () => chatPanel.focusPrimaryControl() })
+            }
+        }
+        if (targets.length === 0) {
+            return
+        }
+        const step = direction < 0 ? -1 : 1
+        root.lastLandmarkIndex = (root.lastLandmarkIndex + step + targets.length) % targets.length
+        const chosen = targets[root.lastLandmarkIndex]
+        chosen.focusFn()
+        a11y.announcePolite(chosen.name)
+    }
+
+    function announceCurrentStatus() {
+        if (root.currentTab === 0) {
+            playerView.announceStatus()
+        } else {
+            a11y.announcePolite(qsTr("Live Class and Portal tab"))
+        }
     }
 
     function bringToFront() {
@@ -116,12 +190,19 @@ ApplicationWindow {
         root.currentTab = 1
     }
 
+    function openManualPdfPicker(targetCtId) {
+        root.pendingManualPdfCtId = targetCtId
+        root.showMissingPdfPrompt = false
+        manualPdfOpenTimer.restart()
+    }
+
     function toggleLibraryPanel() {
         const next = !settingsStore.libraryPanelVisible
         if (next && root.singleSidePaneMode && settingsStore.chatPanelVisible) {
             settingsStore.chatPanelVisible = false
         }
         settingsStore.libraryPanelVisible = next
+        a11y.announcePolite(next ? qsTr("Course library opened") : qsTr("Course library closed"))
     }
 
     function toggleChatPanel() {
@@ -130,6 +211,7 @@ ApplicationWindow {
             settingsStore.libraryPanelVisible = false
         }
         settingsStore.chatPanelVisible = next
+        a11y.announcePolite(next ? qsTr("Chat and transcript panel opened") : qsTr("Chat and transcript panel closed"))
     }
 
     function setFullscreen(enabled) {
@@ -161,7 +243,9 @@ ApplicationWindow {
         if (root.showLanguagePicker) {
             return
         }
-        if (root.showSettings) {
+        if (root.showPromptManager) {
+            root.showPromptManager = false
+        } else if (root.showSettings) {
             root.showSettings = false
         } else if (root.showExportDialog) {
             root.showExportDialog = false
@@ -191,6 +275,7 @@ ApplicationWindow {
         if (root.currentTab !== 0 && root.fullscreenMode) {
             root.setFullscreen(false)
         }
+        a11y.announcePolite(root.currentTab === 0 ? qsTr("Offline Player tab") : qsTr("Live Class and Portal tab"))
     }
 
     onVisibilityChanged: {
@@ -203,6 +288,9 @@ ApplicationWindow {
         playerView.saveCurrentProgress()
         if (videoExporter.exporting) {
             videoExporter.cancelExport()
+        }
+        if (batchTranscriptStore.running) {
+            batchTranscriptStore.cancel()
         }
     }
 
@@ -220,14 +308,88 @@ ApplicationWindow {
     LayoutMirroring.childrenInherit: true
 
     // Distinct IDs (never matching child property names like appSettings / webSession / libraryModel)
+    AccessibilityAnnouncer {
+        id: a11y
+        liveRegionTarget: a11yLiveRegion
+    }
+
+    AiPromptStore {
+        id: fallbackPromptStore
+    }
+
+    // Off-screen polite/assertive live region for Qt 6.4-6.7 AT-SPI2 / Orca compatibility
+    Item {
+        id: a11yLiveRegion
+        width: 1
+        height: 1
+        opacity: 0
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: a11y.lastAnnouncement
+    }
+
     DeepFilterManager {
         id: deepFilterStore
+    }
+
+    TinyAsrManager {
+        id: tinyAsrStore
+        selectedModel: settingsStore.tinyAsrModel
+    }
+
+    SilenceSkipper {
+        id: silenceSkipper
+    }
+
+    TranscriptEngine {
+        id: transcriptStore
+        property bool _wasTranscribing: false
+        onStateChanged: {
+            if (transcribing && !_wasTranscribing) {
+                a11y.announcePolite(qsTr("Speech transcription started"))
+            }
+            if (hasTranscript && !transcribing && engine.loaded) {
+                silenceSkipper.syncFromTranscript(transcriptStore, engine.totalDuration)
+            }
+            _wasTranscribing = transcribing
+        }
+        onTranscriptionCompleted: {
+            transcriptSearchStore.invalidateCache()
+            if (engine.loaded) {
+                silenceSkipper.syncFromTranscript(transcriptStore, engine.totalDuration)
+            }
+            a11y.announcePolite(qsTr("Speech transcription completed"))
+        }
+        onTranscriptionFailed: (message) => {
+            if (message !== "") {
+                a11y.announceAssertive(qsTr("Transcription error: %1").arg(message))
+            }
+        }
     }
 
     TimelineEngine {
         id: engine
         onTimelineReady: {
-            playerView.loadTimeline()
+            let seekTarget = -1.0
+            if (root.pendingSeekSec >= 0.0
+                && (root.pendingSeekPath === "" || root.pendingSeekPath === engine.archivePath)) {
+                seekTarget = root.pendingSeekSec
+            }
+            root.pendingSeekPath = ""
+            root.pendingSeekSec = -1.0
+            playerView.loadTimeline(seekTarget >= 0.0 ? seekTarget : undefined)
+            transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
+            silenceSkipper.loadSession(engine, transcriptStore)
+            if (settingsStore.smartSilenceSkip && !silenceSkipper.ready) {
+                silenceSkipper.analyzeAudioIfNeeded(engine)
+            }
+            a11y.announcePolite(qsTr("Class loaded: %1").arg(engine.archiveName))
+        }
+        onErrorMessageChanged: {
+            if (errorMessage !== "") {
+                root.pendingSeekPath = ""
+                root.pendingSeekSec = -1.0
+                a11y.announceAssertive(errorMessage)
+            }
         }
     }
 
@@ -261,14 +423,45 @@ ApplicationWindow {
         deepFilterEnabled: settingsStore.deepFilterEnabled && deepFilterStore.installed
     }
 
+    DeckPdfExporter {
+        id: deckPdfStore
+    }
+
     LibraryModel {
         id: libraryStore
         downloadsDir: sessionManager.downloadsDir
         currentFilePath: engine.archivePath
         uiLanguage: root.translationStore ? root.translationStore.currentLanguage : "fa"
         onSessionPathMigrated: (oldPath, newPath) => {
+            transcriptStore.migrateCacheForSession(oldPath, newPath)
             engine.updateArchivePathIfMatching(oldPath, newPath)
             settingsStore.refreshRememberedPdfCount()
+            transcriptSearchStore.invalidateCache()
+        }
+    }
+
+    LibraryTranscriptSearchModel {
+        id: transcriptSearchStore
+        libraryModel: libraryStore
+        activeModelId: settingsStore.tinyAsrModel
+    }
+
+    BatchTranscriptQueue {
+        id: batchTranscriptStore
+        onSessionTranscribed: (filePath, modelId) => {
+            transcriptSearchStore.invalidateCache()
+            if (engine.loaded && engine.archivePath === filePath) {
+                transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
+            }
+        }
+        onQueueFinished: (completed, skipped, failed) => {
+            transcriptSearchStore.invalidateCache()
+            if (batchTranscriptStore.statusText !== "") {
+                root.showToast(batchTranscriptStore.statusText, failed > 0 && completed === 0)
+            }
+        }
+        onQueueCancelled: {
+            a11y.announcePolite(qsTr("Batch transcription cancelled"))
         }
     }
 
@@ -301,9 +494,16 @@ ApplicationWindow {
     FileDialog {
         id: pdfDialog
         title: engine.whiteboardEngine.expectedPdfName !== ""
-               ? qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName)
-               : qsTr("Select Instructor PDF")
-        nameFilters: [qsTr("PDF files (*.pdf *.PDF)"), qsTr("All files (*)")]
+               ? (engine.whiteboardEngine.expectedPdfIsPowerPoint
+                  ? qsTr("Select Instructor Slides (%1)").arg(engine.whiteboardEngine.expectedPdfName)
+                  : qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName))
+               : qsTr("Select Instructor Slides")
+        nameFilters: [
+            qsTr("Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)"),
+            qsTr("PDF files (*.pdf *.PDF)"),
+            qsTr("PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)"),
+            qsTr("All files (*)")
+        ]
         onAccepted: {
             const targetId = root.pendingManualPdfCtId > 0
                              ? root.pendingManualPdfCtId
@@ -314,9 +514,19 @@ ApplicationWindow {
         onRejected: root.pendingManualPdfCtId = -1
     }
 
+    // Owned by root so closing missingPdfLoader never cancels the deferred FileDialog.open()
+    Timer {
+        id: manualPdfOpenTimer
+        interval: 0
+        repeat: false
+        onTriggered: pdfDialog.open()
+    }
+
     // Pro Player Keyboard Shortcuts (guarded against modals & text search input)
     AppShortcuts {
         playerShortcutsEnabled: root.playerShortcutsEnabled
+        spaceShortcutEnabled: !root.focusedControlConsumesSpace
+        arrowShortcutsEnabled: !root.focusedControlConsumesArrows
         fullscreenMode: root.fullscreenMode
         modalOpen: root.modalOpen
         overlayDrawerOpen: root.overlayDrawerOpen
@@ -329,15 +539,21 @@ ApplicationWindow {
         onToggleFullscreenRequested: root.toggleFullscreen()
         onToggleMuteRequested: playerView.toggleMute()
         onToggleVoiceBoostRequested: playerView.toggleVoiceBoost()
+        onToggleSilenceSkipRequested: playerView.toggleSmartSilenceSkip()
+        onCycleSilenceSkipSpeedRequested: playerView.cycleSilenceSkipSpeed()
         onAddQuickBookmarkRequested: playerView.addQuickBookmark()
         onStepSpeedRequested: (delta) => playerView.stepSpeed(delta)
         onToggleChatRequested: root.toggleChatPanel()
         onToggleLibraryRequested: root.toggleLibraryPanel()
         onOpenExportRequested: root.openExportDialog()
         onEscapeRequested: root.handleEscape()
+        onCycleLandmarkRequested: (dir) => root.cycleLandmark(dir)
+        onSwitchTabRequested: (tabIndex) => { root.currentTab = tabIndex }
+        onAnnounceStatusRequested: root.announceCurrentStatus()
     }
 
     header: AppHeader {
+        id: appHeader
         visible: !root.fullscreenMode
         enabled: !root.showLanguagePicker
         opacity: root.showLanguagePicker ? 0.25 : 1.0
@@ -349,7 +565,7 @@ ApplicationWindow {
         exporter: videoExporter
         libraryModel: libraryStore
         appSettings: settingsStore
-        hasActiveExport: videoExporter.exporting
+        hasActiveExport: videoExporter.exporting || deckPdfStore.exporting || deckPdfStore.scanning
 
         onRequestOpenZip: zipDialog.open()
         onRequestOpenSettings: root.showSettings = !root.showSettings
@@ -390,7 +606,12 @@ ApplicationWindow {
                     SplitView.maximumWidth: 420
                     SplitView.fillHeight: true
                     libraryModel: libraryStore
+                    transcriptSearchModel: transcriptSearchStore
+                    batchQueue: batchTranscriptStore
+                    tinyAsrManager: tinyAsrStore
+                    appSettings: settingsStore
                     onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
+                    onOpenSessionAtRequested: (filePath, startSec) => root.openArchiveAt(filePath, startSec)
                     onCloseRequested: settingsStore.libraryPanelVisible = false
                 }
 
@@ -403,7 +624,10 @@ ApplicationWindow {
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
+                    transcriptModel: transcriptStore.model
+                    silenceSkipper: silenceSkipper
                     libraryModel: libraryStore
+                    announcer: a11y
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
                     onToggleFullscreenRequested: root.toggleFullscreen()
@@ -419,19 +643,26 @@ ApplicationWindow {
                     }
                 }
 
-                ChatPanel {
+                RightSidebarPanel {
                     id: chatPanel
                     visible: settingsStore.chatPanelVisible && !root.fullscreenMode && !root.overlayDrawerMode
                     clip: true
-                    SplitView.preferredWidth: 290
-                    SplitView.minimumWidth: 200
-                    SplitView.maximumWidth: 420
+                    SplitView.preferredWidth: 310
+                    SplitView.minimumWidth: 220
+                    SplitView.maximumWidth: 440
                     SplitView.fillHeight: true
                     chatModel: engine.chatModel
+                    transcriptEngine: transcriptStore
+                    tinyAsrManager: tinyAsrStore
+                    timelineEngine: engine
+                    appSettings: settingsStore
+                    deckPdfExporter: deckPdfStore
+                    promptStore: root.activePromptStore
                     onSeekToRecordingTime: (recordingSec) => {
                         playerView.seekToSeconds(recordingSec)
                     }
                     onCloseRequested: settingsStore.chatPanelVisible = false
+                    onManagePromptsRequested: root.showPromptManager = true
                 }
             }
 
@@ -501,7 +732,12 @@ ApplicationWindow {
                         LibraryPanel {
                             clip: true
                             libraryModel: libraryStore
+                            transcriptSearchModel: transcriptSearchStore
+                            batchQueue: batchTranscriptStore
+                            tinyAsrManager: tinyAsrStore
+                            appSettings: settingsStore
                             onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
+                            onOpenSessionAtRequested: (filePath, startSec) => root.openArchiveAt(filePath, startSec)
                             onCloseRequested: settingsStore.libraryPanelVisible = false
                         }
                     }
@@ -525,13 +761,20 @@ ApplicationWindow {
                     anchors.fill: parent
                     active: root.overlayDrawerOpen && settingsStore.chatPanelVisible && !settingsStore.libraryPanelVisible
                     sourceComponent: Component {
-                        ChatPanel {
+                        RightSidebarPanel {
                             clip: true
                             chatModel: engine.chatModel
+                            transcriptEngine: transcriptStore
+                            tinyAsrManager: tinyAsrStore
+                            timelineEngine: engine
+                            appSettings: settingsStore
+                            deckPdfExporter: deckPdfStore
+                            promptStore: root.activePromptStore
                             onSeekToRecordingTime: (recordingSec) => {
                                 playerView.seekToSeconds(recordingSec)
                             }
                             onCloseRequested: settingsStore.chatPanelVisible = false
+                            onManagePromptsRequested: root.showPromptManager = true
                         }
                     }
                 }
@@ -549,10 +792,7 @@ ApplicationWindow {
                 MissingPdfDialog {
                     whiteboardEngine: engine.whiteboardEngine
                     webSession: sessionManager
-                    onManualPickRequested: (targetCtId) => {
-                        root.pendingManualPdfCtId = targetCtId
-                        pdfDialog.open()
-                    }
+                    onManualPickRequested: (targetCtId) => root.openManualPdfPicker(targetCtId)
                     onOpenLiveLoginRequested: root.openPortalForMissingPdf()
                     onClosed: root.showMissingPdfPrompt = false
                 }
@@ -586,10 +826,14 @@ ApplicationWindow {
             sourceComponent: Component {
                 ExportDialog {
                     exporter: videoExporter
+                    deckPdfExporter: deckPdfStore
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
+                    transcriptEngine: transcriptStore
                     webSession: sessionManager
+                    announcer: a11y
+                    currentPlaybackSec: playerView.currentPosition
                     onClosed: root.showExportDialog = false
                 }
             }
@@ -606,8 +850,28 @@ ApplicationWindow {
                     appSettings: settingsStore
                     translationManager: root.translationStore
                     deepFilterManager: deepFilterStore
+                    tinyAsrManager: tinyAsrStore
                     webSession: sessionManager
                     onClosed: root.showSettings = false
+                    onManagePromptsRequested: root.showPromptManager = true
+                }
+            }
+        }
+
+        // AI Study Prompt Manager Dialog
+        Loader {
+            id: promptManagerLoader
+            anchors.fill: parent
+            active: root.showPromptManager
+            z: 65
+            sourceComponent: Component {
+                PromptManagerDialog {
+                    promptStore: root.activePromptStore
+                    appSettings: settingsStore
+                    transcriptEngine: transcriptStore
+                    timelineEngine: engine
+                    deckPdfExporter: deckPdfStore
+                    onClosed: root.showPromptManager = false
                 }
             }
         }
@@ -656,6 +920,7 @@ ApplicationWindow {
 
     Rectangle {
         visible: root.toastMessage !== ""
+        Accessible.ignored: true
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 24

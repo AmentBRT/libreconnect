@@ -14,24 +14,28 @@ jobs:
   build-linux:
     name: Ubuntu 24.04 (Qt 6 + Ninja)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Qt 6 & libmpv dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config shellcheck \
             qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
             qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
             qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
             qml6-module-qtqml-workerscript qml6-module-qtwebengine \
-            ffmpeg unzip libmpv-dev libgl1-mesa-dev
+            ffmpeg unzip libmpv-dev libgl1-mesa-dev zlib1g-dev
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Configure & Build
         run: |
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build -j"$(nproc)"
 
       - name: Run Unit & Integration Tests (CTest)
@@ -44,6 +48,11 @@ jobs:
         run: |
           QMLLINT_BIN="$(command -v qmllint64 || command -v /usr/lib/qt6/bin/qmllint || command -v qmllint)"
           "$QMLLINT_BIN" -I build qml/*.qml
+
+      - name: Audit QML Accessibility (check_qml_a11y.py)
+        run: |
+          python3 cmake/check_qml_a11y.py --self-test
+          python3 cmake/check_qml_a11y.py qml
 
       - name: Verify install.sh Syntax, Lint & Help
         run: |
@@ -82,14 +91,15 @@ jobs:
   build-linux-sanitizers:
     name: Ubuntu 24.04 (ASAN + UBSAN)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Qt 6 & libmpv dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
             qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
             qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -116,6 +126,7 @@ jobs:
   build-windows:
     name: Windows x64 (MSVC 2022 + Qt 6.8)
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -133,6 +144,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Install Rust toolchain (for TinyASR)
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Download & Prepare libmpv SDK
         shell: pwsh
@@ -166,7 +180,7 @@ jobs:
         shell: pwsh
         run: |
           $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot" -DLIBRECONNECT_REQUIRE_TINYASR=ON
           cmake --build build --parallel
 
       - name: Copy Runtime DLLs & Run Unit Tests (CTest)
